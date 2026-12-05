@@ -103,3 +103,28 @@ def test_parse_codex_reads_out_file(tmp_path):
 def test_parse_falls_back_to_stdout_on_bad_json(tmp_path):
     assert parse_output("claude", "plain text", tmp_path / "o") == "plain text"
     assert parse_output("codex", "plain", tmp_path / "missing") == "plain"
+
+
+def test_resolve_command_unwraps_npm_cmd_shim(tmp_path, monkeypatch):
+    from all_ai import workers
+
+    shim = tmp_path / "tool.cmd"
+    shim.write_text('@ECHO off\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  '
+                    '"%dp0%\\node_modules\\pkg\\bin\\tool.js" %*\r\n', "utf-8")
+    monkeypatch.setattr(workers.shutil, "which", lambda n: str(shim) if n == "tool" else "C:/node/node.exe")
+    cmd = workers.resolve_command("tool")
+    assert cmd == ["C:/node/node.exe", str(tmp_path / "node_modules" / "pkg" / "bin" / "tool.js")]
+
+
+def test_resolve_command_plain_exe(monkeypatch):
+    from all_ai import workers
+
+    monkeypatch.setattr(workers.shutil, "which", lambda n: "C:/bin/claude.exe")
+    assert workers.resolve_command("claude") == ["C:/bin/claude.exe"]
+
+
+def test_resolve_command_missing(monkeypatch):
+    from all_ai import workers
+
+    monkeypatch.setattr(workers.shutil, "which", lambda n: None)
+    assert workers.resolve_command("nope") is None

@@ -82,3 +82,7 @@ def test_quota_detect(t):
 
 def test_quota_no_false_positive():
     assert not looks_like_quota_error("refactored the quota module tests")
+
+
+def test_quota_detect_gemini_resource_exhausted():
+    assert looks_like_quota_error("Resource has been exhausted (e.g. check quota). (Status: 429)")

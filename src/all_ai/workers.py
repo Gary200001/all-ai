@@ -5,6 +5,8 @@ Flags are checked against the installed CLIs (claude 2.1.336, codex 0.170, gemin
 from __future__ import annotations
 
 import json
+import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -96,3 +98,24 @@ def parse_output(worker: str, stdout: str, out_file: Path) -> str:
             return stdout.strip()
     key = "result" if worker == "claude" else "response"
     return (_json_field(stdout, key) or stdout).strip()
+
+
+_SHIM_JS = re.compile(r'"%dp0%[\\/]+(?P<js>[^"]+?\.js)"', re.IGNORECASE)
+
+
+def resolve_command(name: str) -> list[str] | None:
+    """Resolve an executable. npm .cmd shims are unwrapped to `node script.js`, because cmd.exe
+    mangles non-ASCII arguments (e.g. a Chinese workdir) on the way through the shim."""
+    exe = shutil.which(name)
+    if exe is None:
+        return None
+    if exe.lower().endswith((".cmd", ".bat")):
+        try:
+            text = Path(exe).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return [exe]
+        m = _SHIM_JS.search(text)
+        node = shutil.which("node")
+        if m and node:
+            return [node, str(Path(exe).parent / m.group("js").replace("\\", "/"))]
+    return [exe]

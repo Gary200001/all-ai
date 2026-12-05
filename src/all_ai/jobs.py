@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import shutil
 import subprocess
 import tempfile
 import time
@@ -15,7 +14,7 @@ from pathlib import Path
 from . import logbook, snapshot
 from .config import LOG_DIR
 from .safety import looks_like_quota_error, scrub_env
-from .workers import WorkerCall, build_argv, parse_output
+from .workers import WorkerCall, build_argv, parse_output, resolve_command
 
 MAX_ANSWER = 20_000
 TRUNC_NOTE = "…(已截斷，完整內容見紀錄檔)"
@@ -137,11 +136,11 @@ class JobManager:
         call = job.call
         out_file = _out_path(job)
         argv = self.argv_builder(call, out_file)
-        exe = shutil.which(argv[0])
-        if exe is None:
+        cmd = resolve_command(argv[0])
+        if cmd is None:
             result.status, result.error = "unavailable", f"找不到 {call.worker} 指令，請確認已安裝並登入"
             return
-        argv[0] = exe
+        argv = cmd + argv[1:]
         flags = 0
         if os.name == "nt":
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000  # CREATE_NO_WINDOW

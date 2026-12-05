@@ -23,7 +23,7 @@ BLOCKED_COMMAND_PATTERNS: list[str] = [
 ]
 
 _QUOTA_RE = re.compile(
-    r"usage limit|insufficient (credits?|quota)|billing|quota exceeded|rate limit|upgrade (your )?plan",
+    r"usage limit|resource has been exhausted|insufficient (credits?|quota)|billing|quota exceeded|rate limit|upgrade (your )?plan",
     re.IGNORECASE,
 )
 
