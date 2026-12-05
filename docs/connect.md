@@ -26,7 +26,11 @@ claude mcp add --scope user all-ai -e ALL_AI_BRAIN=claude-code -- C:\Users\<使�
 [mcp_servers.all-ai]
 command = 'C:\Users\<使用者名稱>\.venvs\all-ai\Scripts\all-ai.exe'
 env = { ALL_AI_BRAIN = "codex" }
+tool_timeout_sec = 900
 ```
+
+`debate` 要等好幾個 AI 輪流發言，一次常要數分鐘；Codex 預設每次工具呼叫最多等 60 秒，所以 Codex 當大腦時一定要加
+`tool_timeout_sec`，否則 debate 會被它自己切掉。其他大腦若有類似的工具逾時設定，也要調高。
 
 ## Gemini CLI（`~/.gemini/settings.json`）
 
@@ -62,4 +66,52 @@ env = { ALL_AI_BRAIN = "codex" }
 
 - 指令 `agy`（`agy models` 看模型，`agy usage` 看額度，Gemini 額度與 Claude/GPT 額度分開計算）。
 - 寫入模式 `--mode accept-edits`，唯讀 `--mode plan`（會拒絕修改檔案，但回應較慢，常超過 45 秒而回工作編號）。
-- agy 沒有封鎖 rm/安裝指令的參數，只能靠事後的檔案比對（snapshot diff）發現越界。
+- 每次呼叫都帶 `--settings config/agy_settings.json`（內容 `{"useG1Credits": false}`），把「用付費 AI 額度」的路徑固定關掉，
+  只吃訂閱內的 Gemini 額度。`list_workers` 會顯示 Gemini 剩餘額度（來自 `agy usage`）。
+
+## Gemini（agy）無人值守的限制
+
+agy 的無人值守模式（`-p`）跟 Claude、Codex 不一樣，用之前要知道：
+
+1. **沒有真正的唯讀模式。** `plan` 只是「模型自己不去改檔」，不是沙箱；`accept-edits` 能改工作資料夾裡的任何檔，
+   也沒有參數能封鎖 `rm`、安裝指令。呼叫站能做的是事後的檔案比對（snapshot diff），看到越界會寫進 `changes` 和紀錄檔。
+   所以要唯讀的事（看圖、讀文件、出意見），把 `workdir` 指到一個只放該給它看的檔案的資料夾，不要指到整個專案。
+2. **需要核准的動作會被默默拒絕。** 無人值守時沒有人可以按「允許」，agy 的做法是：拒絕、結束碼仍是 0、回覆是空的，
+   只在 JSON 裡的 `denied_actions` 留下被拒絕的動作。呼叫站遇到「回覆是空的又有 denied_actions」，會回
+   `status: failed`，`error` 寫出被拒絕的動作名稱與重試建議，不會把空白當成答案。
+3. **偶發的空回覆（skills 讀取被拒）。** agy 會自己去讀 `C:\Users\<使用者名稱>\.gemini\skills` 底下的 skill 檔，
+   那在工作資料夾之外，無人值守時被拒絕，模型就可能整個答不出來。症狀是上一點說的 failed；重試通常就會成功。
+   各模型（Carbon、Neon、Hydrogen）表現一樣，跟選哪個模型無關。
+4. **逃生口 `ALL_AI_GEMINI_MODE`。** 設成 `accept-edits`、`plan` 或 `auto` 可以蓋掉呼叫站依 `allow_write` 選的模式
+   （其他值會被忽略）。`auto` 會自動允許工作資料夾以外的讀取和安全指令，能避開第 3 點，但也比較寬鬆，
+   所以預設不開，只在你確定要時才設。
+5. **plan 模式會把問題當成「要先規劃的工作」。** 實測 `allow_write=False`（plan 模式）時，單純的問題 4 次有 4 次
+   只回「已建立執行計畫：implementation_plan.md」的連結，沒有答案（它在等一個無人值守時不會來的核准）。
+   所以呼叫站在唯讀的 Gemini 任務前面自動加一段「純諮詢，直接用文字回答，不要建立計畫或檔案」的前綴（同樣 4 次實測 4 次直接回答），
+   萬一還是只回計畫檔連結，會回 `status: failed` 並建議重試，不會把連結當答案。
+6. **徹底解決第 3 點需要改你自己的 agy 設定，所以沒有動。** 做法是在 `~/.gemini/antigravity-cli/settings.json`
+   加一條允許規則：`read_file(C:/Users/<使用者名稱>/.gemini/skills)`（磁碟機代號加正斜線、資料夾形式才有效）。
+   這是改你個人的 agy 設定，要你同意才做。
+
+## worker 的隔離
+
+被叫的 AI 都是呼叫站開的子行程，不是你平常互動的那個工作階段，所以呼叫站替每一家關掉用不到的東西：
+
+| worker | 做法 |
+| --- | --- |
+| claude | `--strict-mcp-config --mcp-config config/empty_mcp.json`：不載入任何 MCP 伺服器；寫入模式另外擋 `rm`、安裝類指令 |
+| codex | `--ignore-user-config`，加上 `--disable apps/plugins/browser_use/browser_use_external/computer_use/image_generation/tool_suggest`；沙箱 `read-only` 或 `workspace-write`；`-c windows.sandbox="unelevated"` |
+| gemini（agy） | `--settings config/agy_settings.json`（關掉付費 AI 額度）；見上一節的限制 |
+
+實測 Codex：沒加這些旗標時，被叫的 Codex 會載入你帳號底下的連接器（Obsidian、3ds Max、Firebase、gitnexus、Gmail、
+GitHub、Notion、Canva 等）；加了之後問它「你載入了哪些 MCP、外掛、連接器」，答案是一個都沒有。
+
+所有 worker 共通：
+- 環境變數會先過濾：`ANTHROPIC_*`、`OPENAI_*`、`GOOGLE_*`、`GEMINI_*`、`AWS_*`、`AZURE_*`、`XAI_*`、`*_BASE_URL` 等
+  能把訂閱登入切到按量計費的變數都會移除，訂閱登入本身（`CLAUDE_CODE_OAUTH_TOKEN`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`）保留。
+- 工作資料夾會先檢查：不接受網路路徑（UNC）、磁碟根目錄、家目錄或它的上層、系統資料夾、家目錄底下以 `.` 開頭的設定資料夾
+  （內有登入檔）、AppData（只有 Temp 可以）。要寫入時，呼叫站自己的專案資料夾也不行（唯讀可以）。
+- 指令列太長（Windows 上限約 32,767 字）時會直接回 failed 並說明：長內容請存成檔案放進工作資料夾，任務只寫檔名。
+- 任務超過 600 秒會被結束；被叫的 AI 啟動的子行程（例如它自己開的 helper）會跟著一起結束，不會留在背景。
+- Codex 和 agy 的「不要越界」主要靠各家自己的沙箱或模式，呼叫站在它們前後各拍一次檔案快照比對，算是事後稽核，
+  不是事前擋住。

@@ -162,12 +162,17 @@ async def test_second_cancel_of_a_queued_job_still_ends_in_cancelled(logs, wd, m
 
 async def test_finished_jobs_are_evicted_but_running_ones_kept(logs, wd):
     m = make(logs, keep_finished=3, wait_s=0.2)
-    slow = await m.submit(call("sleep:1.5", worker="codex", wd=wd), {})
-    ids = [(await m.submit(call(f"echo:{i}", wd=wd), {})).job_id for i in range(6)]
+    slow = await m.submit(call("sleep:5", worker="codex", wd=wd), {})   # outlives the six quick jobs below
+    ids = []
+    for i in range(6):
+        r = await m.submit(call(f"echo:{i}", wd=wd), {})
+        r = await m.get_result(r.job_id, wait_s=20)      # really finished: a loaded machine must not make this test flaky
+        assert r.status == "done"
+        ids.append(r.job_id)
     assert len(m._jobs) <= 3 + 1
     assert (await m.get_result(ids[0], wait_s=0)).status == "failed"          # evicted: unknown id
     assert (await m.get_result(ids[-1], wait_s=0)).status == "done"           # recent one still there
-    assert (await m.get_result(slow.job_id, wait_s=5)).status == "done"       # running job survived the clean-up
+    assert (await m.get_result(slow.job_id, wait_s=15)).status == "done"      # running job survived the clean-up
 
 
 async def test_codex_output_file_is_removed_even_when_the_job_fails(logs, wd):
@@ -217,3 +222,10 @@ async def test_runaway_output_is_capped_in_memory(logs, wd, monkeypatch):
     assert r.status == "failed" and len(r.error) <= 500
     r = await make(logs).submit(call("echo_n:200000", wd=wd), {})
     assert r.status == "done" and 9_000 < len(r.answer) <= 10_100
+
+
+async def test_gemini_plan_pointer_instead_of_an_answer_is_a_failure_not_a_done(logs, wd):
+    out = ('{"status":"SUCCESS","response":"已建立執行計畫：[implementation_plan.md]'
+           '(file:///C:/Users/<使用者名稱>/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
+    r = await make(logs).submit(call("echo:" + out, worker="gemini", wd=wd), {})
+    assert r.status == "failed" and "計畫" in r.error and "重試" in r.error and r.answer == ""

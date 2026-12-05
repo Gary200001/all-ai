@@ -15,7 +15,7 @@ from . import logbook, snapshot
 from .config import LOG_DIR
 from .safety import looks_like_quota_error, scrub_env
 from .winjob import ProcessJob
-from .workers import WorkerCall, build_argv, denied_without_answer, parse_output, resolve_command
+from .workers import WorkerCall, build_argv, denied_without_answer, parse_output, plan_without_answer, resolve_command
 
 MAX_ANSWER = 20_000
 TRUNC_NOTE = "…(已截斷，完整內容見紀錄檔)"
@@ -224,7 +224,7 @@ class JobManager:
                 else:
                     result.status, result.error = "failed", (err or out).strip()[-500:]
                 return
-            blocked = denied_without_answer(call.worker, out)
+            blocked = denied_without_answer(call.worker, out) or plan_without_answer(call.worker, out)
             if blocked:
                 result.status, result.error = "failed", blocked
                 return

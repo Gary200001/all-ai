@@ -8,6 +8,7 @@ import pytest
 
 from all_ai import server
 from all_ai.jobs import JobManager
+from all_ai.workers import EXECUTABLE
 
 pytestmark = pytest.mark.smoke
 ASK = {"claude": server.ask_claude, "codex": server.ask_codex, "gemini": server.ask_gemini}
@@ -41,8 +42,8 @@ async def _finish(r: dict) -> dict:
 
 @pytest.mark.parametrize("worker", list(ASK))
 async def test_says_ok(worker, wd):
-    if shutil.which(worker) is None:
-        pytest.skip(f"{worker} not installed")
+    if shutil.which(EXECUTABLE[worker]) is None:
+        pytest.skip(f"{EXECUTABLE[worker]} not installed")
     r = await _finish(await ASK[worker]("回覆 OK 兩個字", str(wd), tier="light", allow_write=False))
     if r["status"] in ("unavailable", "quota_exhausted") or "no longer supported" in str(r.get("error")):
         pytest.skip(f"{worker}: {r['status']} {r.get('error')}")
@@ -52,8 +53,8 @@ async def test_says_ok(worker, wd):
 
 @pytest.mark.parametrize("worker", list(ASK))
 async def test_creates_file_in_chinese_dir(worker, wd):
-    if shutil.which(worker) is None:
-        pytest.skip(f"{worker} not installed")
+    if shutil.which(EXECUTABLE[worker]) is None:
+        pytest.skip(f"{EXECUTABLE[worker]} not installed")
     r = await _finish(await ASK[worker]("在目前資料夾建立 hello.txt，內容寫 hi，不要做別的事。", str(wd), tier="light"))
     if r["status"] in ("unavailable", "quota_exhausted") or "no longer supported" in str(r.get("error")):
         pytest.skip(f"{worker}: {r['status']} {r.get('error')}")

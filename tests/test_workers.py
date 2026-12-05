@@ -193,3 +193,31 @@ def test_denied_without_answer_is_detected_only_for_an_empty_gemini_reply():
     assert denied_without_answer("gemini", '{"response":""}') is None
     assert denied_without_answer("claude", denied) is None
     assert denied_without_answer("gemini", "not json") is None
+
+
+# ---- agy plan mode answers questions with a pointer to implementation_plan.md (measured: 0 of 4 plain questions answered)
+def test_gemini_consult_prompt_asks_for_a_direct_answer_instead_of_a_plan(tmp_path):
+    from all_ai.workers import CONSULT_PREFIX
+
+    ro = build_argv(_call("gemini", tmp_path, write=False), tmp_path / "o")
+    prompt = ro[ro.index("-p") + 1]
+    assert prompt.startswith(CONSULT_PREFIX) and prompt.endswith("t")
+    rw = build_argv(_call("gemini", tmp_path, write=True), tmp_path / "o")
+    assert rw[rw.index("-p") + 1] == "t"
+    other = build_argv(_call("claude", tmp_path, write=False), tmp_path / "o")
+    assert CONSULT_PREFIX not in other[other.index("-p") + 1]
+
+
+POINTER = ('{"status":"SUCCESS","response":"已建立執行計畫：[implementation_plan.md]'
+           '(file:///C:/Users/<使用者名稱>/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
+
+
+def test_a_plan_pointer_instead_of_an_answer_is_detected_only_for_a_short_gemini_reply():
+    from all_ai.workers import plan_without_answer
+
+    assert "重試" in plan_without_answer("gemini", POINTER)
+    long_answer = '{"response":"' + "說明 implementation_plan.md 是什麼。" * 60 + '"}'
+    assert plan_without_answer("gemini", long_answer) is None
+    assert plan_without_answer("gemini", '{"response":"OK"}') is None
+    assert plan_without_answer("claude", POINTER) is None
+    assert plan_without_answer("gemini", "not json") is None
