@@ -1,6 +1,6 @@
 """Argv builders and output parsers for the claude / codex / gemini CLIs.
 
-Flags are checked against the installed CLIs (claude 2.1.336, codex 0.170, gemini 0.72); see Task 8.
+Flags are checked against the installed CLIs (claude 2.1.336, codex 0.170, agy 1.5.25 for gemini).
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from .config import CONFIG_DIR
 from .safety import BLOCKED_COMMAND_PATTERNS
 
 WORKERS = ("claude", "codex", "gemini")
+EXECUTABLE = {"claude": "claude", "codex": "codex", "gemini": "agy"}
 EMPTY_MCP = CONFIG_DIR / "empty_mcp.json"
 
 
@@ -64,11 +65,11 @@ def _codex(call: WorkerCall, out_file: Path) -> list[str]:
 
 
 def _gemini(call: WorkerCall) -> list[str]:
-    mode = "auto_edit" if call.allow_write else "plan"
-    argv = ["gemini", "-p", _prompt_with_images(call, "@"), "--approval-mode", mode, "-o", "json"]
+    """Gemini runs through Google's Antigravity CLI (`agy`); the old gemini CLI is no longer supported."""
+    mode = "accept-edits" if call.allow_write else "plan"
+    argv = ["agy", "-p", _prompt_with_images(call), "--mode", mode, "--output-format", "json"]
     if call.model:
-        argv += ["-m", call.model]
-    argv += ["--allowed-mcp-server-names", "__none__"]
+        argv += ["--model", call.model]
     return argv
 
 

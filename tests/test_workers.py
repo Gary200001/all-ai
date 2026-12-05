@@ -68,18 +68,30 @@ def test_codex_images(tmp_path):
     assert argv[-1] == "t" and argv[-2] == "--"
 
 
-def test_gemini_plan_when_readonly(tmp_path):
+def test_gemini_uses_antigravity_cli_plan_when_readonly(tmp_path):
     argv = build_argv(_call("gemini", tmp_path, write=False), tmp_path / "o")
-    assert argv[argv.index("--approval-mode") + 1] == "plan"
+    assert argv[0] == "agy"
+    assert argv[argv.index("--mode") + 1] == "plan"
+    assert argv[argv.index("--output-format") + 1] == "json"
 
 
-def test_gemini_auto_edit_and_model_and_image(tmp_path):
+def test_gemini_accept_edits_model_and_image(tmp_path):
     img = tmp_path / "a.png"
-    argv = build_argv(_call("gemini", tmp_path, "gemini-x", images=[img]), tmp_path / "o")
-    assert argv[argv.index("--approval-mode") + 1] == "auto_edit"
-    assert argv[argv.index("-m") + 1] == "gemini-x"
-    assert "@" + str(img) in argv[argv.index("-p") + 1]
-    assert argv[argv.index("-o") + 1] == "json"
+    argv = build_argv(_call("gemini", tmp_path, "gemini-4-neon-medium", images=[img]), tmp_path / "o")
+    assert argv[argv.index("--mode") + 1] == "accept-edits"
+    assert argv[argv.index("--model") + 1] == "gemini-4-neon-medium"
+    assert str(img) in argv[argv.index("-p") + 1]
+    assert "--dangerously-skip-permissions" not in argv
+
+
+def test_gemini_no_model_flag_when_none(tmp_path):
+    assert "--model" not in build_argv(_call("gemini", tmp_path), tmp_path / "o")
+
+
+def test_executable_names():
+    from all_ai.workers import EXECUTABLE
+
+    assert EXECUTABLE == {"claude": "claude", "codex": "codex", "gemini": "agy"}
 
 
 def test_unicode_workdir_preserved():
@@ -92,7 +104,7 @@ def test_parse_claude_json():
 
 
 def test_parse_gemini_json():
-    assert parse_output("gemini", '{"response":"好"}', Path("x")) == "好"
+    assert parse_output("gemini", '{"status":"SUCCESS","response":"好"}', Path("x")) == "好"
 
 
 def test_parse_codex_reads_out_file(tmp_path):

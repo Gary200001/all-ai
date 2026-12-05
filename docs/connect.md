@@ -41,7 +41,8 @@ env = { ALL_AI_BRAIN = "codex" }
 }
 ```
 
-（注意：目前 Gemini CLI 0.72 對這個帳號回報 "This client is no longer supported"，Gemini 當大腦或被叫都暫時不可用。）
+（注意：舊的 `gemini` CLI 0.72 已被 Google 停止支援，回報 "This client is no longer supported"。
+呼叫站的 Gemini worker 改走 Antigravity CLI（指令 `agy`）。Antigravity 本身的 MCP 設定用 `agy mcp add`。）
 
 ## Grok Bot
 
@@ -56,3 +57,9 @@ env = { ALL_AI_BRAIN = "codex" }
 ## 一定要做：關掉超額自動加購
 
 到 Claude、OpenAI、Google 帳號設定關掉「超額用量／額外用量」自動購買，確保不會產生任何額外費用。
+
+## Gemini worker（Antigravity CLI）
+
+- 指令 `agy`（`agy models` 看模型，`agy usage` 看額度，Gemini 額度與 Claude/GPT 額度分開計算）。
+- 寫入模式 `--mode accept-edits`，唯讀 `--mode plan`（會拒絕修改檔案，但回應較慢，常超過 45 秒而回工作編號）。
+- agy 沒有封鎖 rm/安裝指令的參數，只能靠事後的檔案比對（snapshot diff）發現越界。

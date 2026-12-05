@@ -10,16 +10,16 @@ debugging:
   backup:  {worker: codex, model: null, tier: standard, reason: "備選", paid: false}
 ideation:
   primary: {worker: codex, model: null, tier: standard, reason: "Codex 出想法", paid: false}
-  backup:  {worker: claude, model: null, tier: standard, reason: "備選", paid: false}
+  backup:  {worker: gemini, model: null, tier: standard, reason: "備選", paid: false}
 long_reading:
-  primary: {worker: claude, model: null, tier: standard, reason: "長文閱讀（Gemini 目前不可用，暫改 Claude）", paid: false}
-  backup:  {worker: codex, model: null, tier: standard, reason: "備選", paid: false}
+  primary: {worker: gemini, model: null, tier: standard, reason: "Gemini 4 (Antigravity) 長上下文，額度與 Claude 分開計算", paid: false}
+  backup:  {worker: claude, model: null, tier: standard, reason: "備選", paid: false}
 academic_writing:
   primary: {worker: claude, model: null, tier: standard, reason: "學術寫作與潤色", paid: false}
   backup:  {worker: codex, model: null, tier: standard, reason: "備選", paid: false}
 summarize_translate:
   primary: {worker: ollama, model: "qwen-tw:latest", tier: light, reason: "本地免費，不花 token", paid: false}
-  backup:  {worker: claude, model: null, tier: light, reason: "備選", paid: false}
+  backup:  {worker: gemini, model: null, tier: light, reason: "備選：Gemini 4 Hydrogen 約 4 秒回應", paid: false}
 data_tidy:
   primary: {worker: ollama, model: "qwen-tw:latest", tier: light, reason: "本地免費整理", paid: false}
   backup:  {worker: claude, model: null, tier: light, reason: "備選", paid: false}

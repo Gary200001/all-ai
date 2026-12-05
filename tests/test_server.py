@@ -190,3 +190,10 @@ async def test_list_workers_reports_pending_survey(stub, monkeypatch, tmp_path):
     monkeypatch.setattr(server.survey, "PROJECT_DIR", tmp_path)
     monkeypatch.setattr(server, "_check_worker", _fake_check)
     assert (await server.list_workers())["pending_survey"].endswith("routing.proposed.yaml")
+
+
+async def test_check_worker_gemini_looks_for_agy(monkeypatch):
+    seen = []
+    monkeypatch.setattr(server.shutil, "which", lambda n: seen.append(n) or None)
+    r = await server._check_worker("gemini")
+    assert seen == ["agy"] and r["available"] is False and "agy" in r["reason"]
