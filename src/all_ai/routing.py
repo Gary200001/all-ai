@@ -36,6 +36,7 @@ def _model_for(worker: str, tier: str, models: dict) -> str | None:
 
 def resolve(worker, task_type, tier, model):
     models = load_models()
+    tier_arg = tier
     tier = tier or "standard"
     if model and worker:
         return worker, model
@@ -46,7 +47,7 @@ def resolve(worker, task_type, tier, model):
                 for entry in (route.primary, route.backup):
                     if entry.paid or (worker and entry.worker != worker):
                         continue
-                    return entry.worker, model or entry.model or _model_for(entry.worker, entry.tier, models)
+                    return entry.worker, model or entry.model or _model_for(entry.worker, tier_arg or entry.tier, models)
                 if worker is None:
                     raise RoutingError(f"任務類型 {task_type} 沒有可用（非付費）的選項")
     if worker is None:

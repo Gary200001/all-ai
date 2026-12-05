@@ -81,3 +81,10 @@ def test_task_type_without_entry_for_requested_worker_uses_tier(routing_fixture,
     monkeypatch.setattr(routing, "load_models", lambda: {**MODELS, "gemini": {"standard": "g-std"}})
     # code_impl routes claude/codex only; asking for gemini must fall back to gemini's tier model
     assert resolve("gemini", "code_impl", None, None) == ("gemini", "g-std")
+
+
+def test_explicit_tier_beats_route_tier_when_route_has_no_model(monkeypatch):
+    table = {"code_impl": TaskRoute(_e("claude", None, "standard"), _e("codex", None))}
+    monkeypatch.setattr(routing, "load_routing", lambda path=None: table)
+    assert resolve("claude", "code_impl", "heavy", None) == ("claude", "opus")
+    assert resolve("claude", "code_impl", None, None) == ("claude", "sonnet")

@@ -178,3 +178,13 @@ async def test_tool_clamps_rounds_and_returns_dict(wd, monkeypatch):
     r = await server.debate("t", str(wd), max_rounds=99)
     server.set_job_manager(None)
     assert seen["max_rounds"] == 4 and r["agreed"] == ["x"] and r["status"] == "done"
+
+
+@pytest.mark.parametrize("bad", ["[1, 2]", "not json", '"str"'])
+async def test_non_object_ollama_json_falls_back(wd, monkeypatch, bad):
+    async def ask(*a, **k):
+        return bad
+
+    monkeypatch.setattr(debate_mod.ollama, "ask", ask)
+    r = await run(StubJM(), wd)
+    assert r.agreed == [] and "Ollama" in r.error and r.disputed

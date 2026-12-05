@@ -126,6 +126,8 @@ async def run_debate(topic: str, participants: list[str], workdir: Path, files: 
 
         try:
             data = json.loads(await ollama.ask(_summary_prompt(topic, agreed, latest), json_mode=True))
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
             agreed = [str(a) for a in data.get("agreed", [])]
             result.agreed = agreed
             result.disputed = _to_disputed(data.get("disputed", []), participants)
