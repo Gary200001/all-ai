@@ -28,3 +28,9 @@ elif cmd == "env":
 elif cmd == "write":
     open(arg, "w", encoding="utf-8").write("hi")
     print("wrote")
+elif cmd == "orphan":
+    # the CLI exits at once but leaves a helper process running that still holds our stdout pipe
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({arg})"])
+    with open(os.environ["FAKE_PID_FILE"], "w") as f:
+        f.write(str(child.pid))
+    print("parent-done", flush=True)

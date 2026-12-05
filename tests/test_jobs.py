@@ -135,3 +135,85 @@ async def test_changes_detected_and_logged_once(logs, wd):
 async def test_unicode_workdir_used_as_cwd(logs, wd):
     r = await make(logs).submit(call("echo:ok", wd=wd), {})
     assert r.status == "done"
+
+
+# ---- audit fixes (2026-12-06)
+async def test_second_cancel_of_a_queued_job_still_ends_in_cancelled(logs, wd, monkeypatch):
+    from all_ai import jobs as jobs_mod
+
+    real_take = jobs_mod.snapshot.take
+
+    def slow_take(path):  # widen the finalising window so a second cancel can land inside it
+        time.sleep(0.3)
+        return real_take(path)
+
+    m = make(logs, wait_s=0.2)
+    first = await m.submit(call("sleep:3", wd=wd), {})           # holds the claude lock
+    monkeypatch.setattr(jobs_mod.snapshot, "take", slow_take)
+    queued = await m.submit(call("echo:never", wd=wd), {})       # waits behind it
+    assert queued.status == "running"
+    c1 = asyncio.create_task(m.cancel(queued.job_id))
+    await asyncio.sleep(0.1)
+    c2 = asyncio.create_task(m.cancel(queued.job_id))
+    await asyncio.gather(c1, c2)
+    assert (await m.get_result(queued.job_id, wait_s=3)).status == "cancelled"
+    await m.cancel(first.job_id)
+
+
+async def test_finished_jobs_are_evicted_but_running_ones_kept(logs, wd):
+    m = make(logs, keep_finished=3, wait_s=0.2)
+    slow = await m.submit(call("sleep:1.5", worker="codex", wd=wd), {})
+    ids = [(await m.submit(call(f"echo:{i}", wd=wd), {})).job_id for i in range(6)]
+    assert len(m._jobs) <= 3 + 1
+    assert (await m.get_result(ids[0], wait_s=0)).status == "failed"          # evicted: unknown id
+    assert (await m.get_result(ids[-1], wait_s=0)).status == "done"           # recent one still there
+    assert (await m.get_result(slow.job_id, wait_s=5)).status == "done"       # running job survived the clean-up
+
+
+async def test_codex_output_file_is_removed_even_when_the_job_fails(logs, wd):
+    import tempfile
+
+    def leaving_builder(call, out_file):
+        out_file.write_text("leftover answer", "utf-8")      # Codex writes -o before it fails or is cancelled
+        return [sys.executable, FAKE, "fail:boom"]
+
+    m = JobManager(argv_builder=leaving_builder, log_dir=logs)
+    r = await m.submit(call("x", wd=wd), {})
+    assert r.status == "failed"
+    assert not (Path(tempfile.gettempdir()) / f"all_ai_out_{r.job_id}.txt").exists()
+
+
+async def test_command_line_over_the_windows_limit_fails_clearly_before_launch(logs, wd):
+    def long_builder(call, out_file):
+        return [sys.executable, FAKE, "echo:" + "字" * 33000]
+
+    r = await JobManager(argv_builder=long_builder, log_dir=logs).submit(call("x", wd=wd), {})
+    assert r.status == "failed" and "太長" in r.error and "檔案" in r.error
+
+
+async def test_gemini_answer_blocked_by_headless_permission_is_a_failure_not_a_done(logs, wd):
+    out = '{"status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}'
+    r = await make(logs).submit(call("echo:" + out, worker="gemini", wd=wd), {})
+    assert r.status == "failed" and "ReadFile" in r.error and "重試" in r.error and r.answer == ""
+
+
+async def test_helpers_left_running_after_the_cli_exits_are_cleaned_up(logs, wd, tmp_path, monkeypatch):
+    pidf = tmp_path / "pid"
+    monkeypatch.setenv("FAKE_PID_FILE", str(pidf))
+    m = make(logs, wait_s=20, hard_timeout_s=8)
+    t0 = time.perf_counter()
+    r = await m.submit(call("orphan:60", wd=wd), {})
+    assert r.status == "done" and r.answer == "parent-done"
+    assert time.perf_counter() - t0 < 7            # not stuck waiting for the helper to close our pipe
+    await asyncio.sleep(0.5)
+    assert not alive(int(pidf.read_text()))
+
+
+async def test_runaway_output_is_capped_in_memory(logs, wd, monkeypatch):
+    from all_ai import jobs as jobs_mod
+
+    monkeypatch.setattr(jobs_mod, "MAX_STREAM", 10_000)
+    r = await make(logs).submit(call("fail:" + "e" * 500, wd=wd), {})
+    assert r.status == "failed" and len(r.error) <= 500
+    r = await make(logs).submit(call("echo_n:200000", wd=wd), {})
+    assert r.status == "done" and 9_000 < len(r.answer) <= 10_100

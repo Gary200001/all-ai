@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 from dataclasses import asdict
@@ -53,18 +54,29 @@ def _fail(msg: str, status: str = "failed") -> dict:
 
 
 # ---------------------------------------------------------------- workers
+def _images_in(wd: Path, images: list[str] | None) -> list[Path]:
+    """Images are uploaded to the worker's cloud, so they must live inside the workdir (no ~/.ssh/id_rsa as a 'picture')."""
+    out = []
+    for raw in images or []:
+        p = Path(raw)
+        p = (wd / p).resolve() if not p.is_absolute() else p.resolve()
+        if not p.is_relative_to(wd):
+            raise SafetyError(f"圖片必須放在工作資料夾內：{raw}")
+        if not p.is_file():
+            raise SafetyError(f"圖片檔案不存在：{raw}")
+        out.append(p)
+    return out
+
+
 async def _dispatch(worker: str, task: str, workdir: str, task_type, tier, model, allow_write, images) -> dict:
     if is_callee():
         return dict(REFUSED)
     try:
-        wd = validate_workdir(workdir)
+        wd = validate_workdir(workdir, allow_write)
         w, m = resolve(worker, task_type, tier, model)
+        imgs = _images_in(wd, images)
     except (SafetyError, RoutingError) as e:
         return _fail(str(e))
-    imgs = [Path(p) for p in images or []]
-    for p in imgs:
-        if not p.is_file():
-            return _fail(f"圖片檔案不存在：{p}")
     call = WorkerCall(worker, task, wd, m, allow_write, imgs)
     meta = {"brain": os.environ.get("ALL_AI_BRAIN"), "task_type": task_type, "tier": tier or "standard"}
     return (await get_job_manager().submit(call, meta)).to_dict()
@@ -118,14 +130,18 @@ async def ask_ollama(task: str, text: str | None = None, files: list[str] | None
     t0 = time.perf_counter()
     m = model or ollama.DEFAULT_MODEL
     try:
+        imgs = [Path(p) for p in images or []]
+        for p in imgs:
+            if not p.is_file():
+                return _fail(f"圖片檔案不存在：{p}")
         if files:
-            wd = validate_workdir(workdir)
+            wd = validate_workdir(workdir, allow_write=False)
             chunks = ollama.read_files([Path(f) for f in files], wd)
             if text:
                 task = f"{task}\n\n{text}"
-            answer = await ollama.summarize_chunks(task, chunks, m)
+            answer = await ollama.summarize_chunks(task, chunks, m, images=imgs or None)
         else:
-            answer = await ollama.ask(task, text=text, images=[Path(p) for p in images or []], model=m)
+            answer = await ollama.ask(task, text=text, images=imgs, model=m)
     except SafetyError as e:
         return _fail(str(e))
     except ollama.OllamaDown as e:
@@ -176,7 +192,7 @@ async def debate(topic: str, workdir: str, participants: list[str] | None = None
     if len(set(parts)) != len(parts) or any(p not in WORKERS for p in parts):
         return _fail(f"participants 只能是不重複的 {', '.join(WORKERS)}")
     try:
-        wd = validate_workdir(workdir)
+        wd = validate_workdir(workdir, allow_write=False)
         paths = []
         for f in files or []:
             p = Path(f)
@@ -206,9 +222,29 @@ async def _run_status(argv: list[str]) -> tuple[int, str]:
     return await asyncio.to_thread(run)
 
 
+def _agy_quota(out: str) -> dict:
+    """Parse `agy usage` (tab-separated: group, kind, percent remaining, reset time) for the Gemini rows."""
+    quota, used_up = {}, None
+    for line in out.splitlines():
+        f = [x for x in re.split(r"\t+|\s{2,}", line.strip()) if x]
+        if len(f) < 4 or not f[0].lower().startswith("gemini") or not f[2].endswith("%"):
+            continue
+        kind = "weekly" if f[1].lower().startswith("weekly") else "five_hour" if f[1].lower().startswith("five") else None
+        if kind is None or not f[2][:-1].isdigit():
+            continue
+        quota[f"{kind}_remaining"], quota[f"{kind}_resets"] = f[2], f[3]
+        if int(f[2][:-1]) == 0 and used_up is None:
+            used_up = ("每週" if kind == "weekly" else "五小時", f[3])
+    if not quota:
+        return {"available": True, "reason": "無法確認登入方式"}
+    if used_up:
+        return {"available": False, "reason": f"Gemini {used_up[0]}額度已用完，{used_up[1]} 重置", "quota": quota}
+    return {"available": True, "reason": None, "quota": quota}
+
+
 async def _auth_status(name: str) -> dict:
     unknown = {"available": True, "reason": "無法確認登入方式"}
-    exe = shutil.which(name) or name
+    exe = shutil.which(EXECUTABLE.get(name, name)) or EXECUTABLE.get(name, name)
     if name == "claude":
         code, out = await _run_status([exe, "auth", "status"])
         try:
@@ -230,6 +266,9 @@ async def _auth_status(name: str) -> dict:
         if "not logged" in low:
             return {"available": False, "reason": "尚未登入"}
         return unknown
+    if name == "gemini":
+        code, out = await _run_status([exe, "usage"])
+        return _agy_quota(out)
     return unknown
 
 
