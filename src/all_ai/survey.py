@@ -1,0 +1,253 @@
+"""Monthly model survey: collect facts, ask Claude to research, validate the proposal, apply approved items."""
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+from . import ollama
+from .config import LOG_DIR, PROJECT_DIR, load_models
+
+NAME = "routing.proposed.yaml"
+REQUIRED_ENTRY = {"worker", "tier", "paid"}
+REQUIRED_CHANGE = {"id", "task_type", "field", "old", "new", "reason"}
+
+
+class SurveyError(Exception):
+    pass
+
+
+def _proposed(project_dir: Path) -> Path:
+    return Path(project_dir) / "config" / NAME
+
+
+def pending_survey(project_dir: Path = PROJECT_DIR) -> Path | None:
+    p = _proposed(project_dir)
+    return p if p.exists() else None
+
+
+def _load(path: Path) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f) or {}
+
+
+def validate_routing(data: dict) -> None:
+    for name, v in data.items():
+        if name == "changes":
+            continue
+        if not isinstance(v, dict) or not {"primary", "backup"} <= set(v):
+            raise SurveyError(f"{name}: 需要 primary 和 backup")
+        for side in ("primary", "backup"):
+            e = v[side]
+            if not isinstance(e, dict) or not REQUIRED_ENTRY <= set(e):
+                raise SurveyError(f"{name}.{side}: 需要 {sorted(REQUIRED_ENTRY)}")
+        if v["primary"].get("paid"):
+            raise SurveyError(f"{name}: primary 不可以是 paid: true")
+
+
+def validate_proposal(path: Path) -> dict:
+    data = _load(Path(path))
+    validate_routing(data)
+    changes = data.get("changes")
+    if not isinstance(changes, list):
+        raise SurveyError("缺少 changes 清單")
+    for c in changes:
+        if not isinstance(c, dict) or not REQUIRED_CHANGE <= set(c):
+            raise SurveyError(f"change 缺欄位，需要 {sorted(REQUIRED_CHANGE)}：{c}")
+    return data
+
+
+# ------------------------------------------------------------------ facts
+def usage_stats(log_dir: Path, now: datetime | None = None, days: int = 30) -> dict:
+    f = Path(log_dir) / "calls.jsonl"
+    if not f.exists():
+        return {}
+    cutoff = (now or datetime.now()) - timedelta(days=days)
+    rows: dict[str, list[dict]] = {}
+    for line in f.read_text(encoding="utf-8").splitlines():
+        try:
+            r = json.loads(line)
+            ts = datetime.fromisoformat(r["ts"])
+        except (ValueError, KeyError):
+            continue
+        if ts < cutoff or not r.get("task_type"):
+            continue
+        rows.setdefault(r["task_type"], []).append(r)
+    out = {}
+    for t, rs in rows.items():
+        n = len(rs)
+        out[t] = {
+            "count": n,
+            "fail_rate": round(sum(r["status"] != "done" for r in rs) / n, 3),
+            "heavy_rate": round(sum(r.get("tier") == "heavy" for r in rs) / n, 3),
+            "mean_seconds": round(sum(r.get("seconds", 0) for r in rs) / n, 2),
+        }
+    return out
+
+
+def _versions() -> dict:
+    out = {}
+    for name in ("claude", "codex", "gemini"):
+        try:
+            from .workers import resolve_command
+
+            cmd = resolve_command(name)
+            p = subprocess.run(cmd + ["--version"], capture_output=True, timeout=30) if cmd else None
+            out[name] = p.stdout.decode("utf-8", "replace").strip() if p else "not installed"
+        except (OSError, subprocess.TimeoutExpired):
+            out[name] = "unknown"
+    return out
+
+
+def collect_local_facts(log_dir: Path = LOG_DIR, probe: bool = True) -> dict:
+    facts: dict = {"usage": usage_stats(log_dir)}
+    if probe:
+        facts["cli_versions"] = _versions()
+        try:
+            facts["ollama_models"] = asyncio.run(ollama.list_models())
+        except ollama.OllamaDown:
+            facts["ollama_models"] = "Ollama 服務沒有回應"
+    return facts
+
+
+def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "") -> str:
+    month = month or datetime.now().strftime("%Y-%m")
+    return f"""你是本機 AI 呼叫站的每月模型調查員。今天要做 {month} 的調查。
+
+【要做的事】
+1. 用 WebSearch/WebFetch 查 Anthropic、OpenAI、Google、Ollama 模型庫目前的模型。每個模型回答三件事：擅長什麼、
+   是否包含在使用者的訂閱或免費額度內（paid: true/false）、與現行設定相比是否更適合哪種任務類型。
+   只能建議，絕對不要下載模型或安裝任何東西。可建議使用者下載的 Ollama 新模型，只寫在報告裡。
+2. 參考下面的本機事實（CLI 版本、Ollama 模型、過去 30 天各任務類型的使用統計：次數、失敗率、升級 heavy 比例、平均秒數）。
+3. 寫兩個檔案（都在目前資料夾底下）：
+   - reports/model-survey-{month}.md：調查報告（中文），含每家模型整理、本機測試結果、建議理由。
+   - config/routing.proposed.yaml：建議的新分派表，格式與 config/routing.yaml 完全相同
+     （每個任務類型有 primary 和 backup，欄位 worker, model, tier, reason, paid），再加一個 changes 清單，
+     每項 {{id, task_type, field, old, new, reason}}；id 用 c1、c2...，field 用 "primary.model"、"backup.worker" 這種路徑。
+     只列真的有差異的項目。任何 paid: true 的選項不得放在 primary，也不要建議需要付費方案的選項。
+4. 不要修改 config/routing.yaml 和 config/models.yaml，不要改其他檔案。
+
+【現行分派表】
+{yaml.safe_dump(routing, allow_unicode=True, sort_keys=False)}
+【現行各家模型（tier 對照）】
+{yaml.safe_dump(models, allow_unicode=True, sort_keys=False)}
+【本機事實】
+{json.dumps(facts, ensure_ascii=False, indent=1)}
+"""
+
+
+# ------------------------------------------------------------------ git
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8")
+
+
+def commit_and_push(repo: Path, paths: list[str], message: str, push: bool = True) -> str | None:
+    """Returns an error string for a failed push, else None."""
+    _git(repo, "add", "-A", "--", *paths)
+    r = _git(repo, "commit", "-m", message + "\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>")
+    if r.returncode != 0 and "nothing to commit" not in (r.stdout + r.stderr):
+        raise SurveyError(f"git commit 失敗：{r.stderr or r.stdout}")
+    if push:
+        p = _git(repo, "push")
+        if p.returncode != 0:
+            return f"git push 失敗：{(p.stderr or p.stdout).strip()}"
+    return None
+
+
+# --------------------------------------------------------------- decisions
+def decisions(project_dir: Path = PROJECT_DIR) -> dict:
+    p = pending_survey(project_dir)
+    if p is None:
+        return {"pending": False, "choices": []}
+    data = validate_proposal(p)
+    return {"pending": True, "choices": [
+        {"id": c["id"], "description": f"{c['task_type']}：{c['field']} 從 {c['old']} 改成 {c['new']}（{c['reason']}）",
+         "options": ["採用", "維持原樣"]} for c in data["changes"]]}
+
+
+def _set_path(entry_root: dict, field: str, value) -> None:
+    keys = field.split(".")
+    node = entry_root
+    for k in keys[:-1]:
+        node = node[k]
+    node[keys[-1]] = value
+
+
+def apply_decisions(accepted_ids: list[str], project_dir: Path = PROJECT_DIR, push: bool = True) -> dict:
+    project_dir = Path(project_dir)
+    proposal = pending_survey(project_dir)
+    if proposal is None:
+        raise SurveyError("目前沒有待決定的調查結果")
+    data = validate_proposal(proposal)
+    routing_path = project_dir / "config" / "routing.yaml"
+    routing = _load(routing_path)
+    applied, skipped = [], []
+    for c in data["changes"]:
+        if c["id"] in accepted_ids:
+            _set_path(routing[c["task_type"]], c["field"], c["new"])
+            applied.append(c["id"])
+        else:
+            skipped.append(c["id"])
+    validate_routing(routing)
+    month = datetime.now().strftime("%Y-%m")
+    header = "# task_type -> primary/backup (user-approved; changed only via apply_survey)\n"
+    routing_path.write_text(header + yaml.safe_dump(routing, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    proposal.unlink()
+    err = commit_and_push(project_dir, ["config/routing.yaml", f"config/{NAME}"], f"chore: apply model survey {month}", push)
+    return {"applied": applied, "skipped": skipped, "push_error": err,
+            "summary": f"已採用 {len(applied)} 項，維持原樣 {len(skipped)} 項"}
+
+
+# -------------------------------------------------------------------- main
+async def _run_claude(jm, project_dir: Path, prompt: str) -> None:
+    from .workers import WorkerCall
+
+    model = load_models().get("claude", {}).get("standard")
+    call = WorkerCall("claude", prompt, project_dir, model, True, [], extra_allowed_tools=["WebSearch", "WebFetch"])
+    res = await jm.submit(call, {"task_type": "survey", "tier": "standard", "brain": "survey"})
+    while res.status == "running":
+        res = await jm.get_result(res.job_id, 45)
+    if res.status != "done":
+        raise SurveyError(f"Claude 調查失敗（{res.status}）：{res.error}")
+
+
+def main(argv: list[str] | None = None, *, project_dir: Path = PROJECT_DIR, jm=None, now: datetime | None = None,
+         push: bool = True, log_dir: Path = LOG_DIR, probe: bool = True) -> int:
+    from .jobs import JobManager
+
+    project_dir = Path(project_dir)
+    now = now or datetime.now()
+    month = now.strftime("%Y-%m")
+    report = project_dir / "reports" / f"model-survey-{month}.md"
+    if report.exists():
+        print(f"{month} 的調查已完成，略過。")
+        return 0
+    try:
+        routing = _load(project_dir / "config" / "routing.yaml")
+        prompt = build_survey_prompt(collect_local_facts(log_dir, probe), routing, load_models(), month)
+        jm = jm or JobManager(hard_timeout_s=1800)
+        asyncio.run(_run_claude(jm, project_dir, prompt))
+        if not report.exists():
+            raise SurveyError(f"Claude 沒有產出 {report.name}")
+        prop = _proposed(project_dir)
+        if not prop.exists():
+            raise SurveyError(f"Claude 沒有產出 {NAME}")
+        validate_proposal(prop)
+        err = commit_and_push(project_dir, [f"reports/{report.name}", f"config/{NAME}"],
+                              f"docs: model survey {month}", push)
+        if err:
+            print(err, file=sys.stderr)
+    except SurveyError as e:
+        print(f"調查失敗：{e}", file=sys.stderr)
+        return 1
+    print(f"完成：{report}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

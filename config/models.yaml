@@ -1,0 +1,15 @@
+# verified 2026-12-06 (codex models_cache.json, `agy models`)
+claude:
+  light: haiku
+  standard: sonnet
+  heavy: opus
+codex:
+  light: gpt-6-luna
+  standard: gpt-6.2-sol
+  heavy: gpt-6.2-astra
+gemini:   # via Antigravity CLI `agy models` (2026-12-06); tier mapping inferred from names, adjust if survey disagrees
+  light: gemini-4-hydrogen-low
+  standard: gemini-4-carbon-medium
+  heavy: gemini-4-neon-high
+ollama:
+  light: "qwen-tw:latest"
