@@ -75,3 +75,9 @@ def test_real_routing_yaml_loads_and_has_no_paid_primary():
     assert {"figure_critique", "code_impl", "debugging", "ideation", "long_reading",
             "academic_writing", "summarize_translate", "data_tidy"} <= set(table)
     assert all(not t.primary.paid for t in table.values())
+
+
+def test_task_type_without_entry_for_requested_worker_uses_tier(routing_fixture, monkeypatch):
+    monkeypatch.setattr(routing, "load_models", lambda: {**MODELS, "gemini": {"standard": "g-std"}})
+    # code_impl routes claude/codex only; asking for gemini must fall back to gemini's tier model
+    assert resolve("gemini", "code_impl", None, None) == ("gemini", "g-std")

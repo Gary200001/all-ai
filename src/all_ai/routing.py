@@ -47,7 +47,8 @@ def resolve(worker, task_type, tier, model):
                     if entry.paid or (worker and entry.worker != worker):
                         continue
                     return entry.worker, model or entry.model or _model_for(entry.worker, entry.tier, models)
-                raise RoutingError(f"任務類型 {task_type} 沒有可用（非付費）的選項")
+                if worker is None:
+                    raise RoutingError(f"任務類型 {task_type} 沒有可用（非付費）的選項")
     if worker is None:
         raise RoutingError("需要指定 worker 或有效的 task_type")
     return worker, model or _model_for(worker, tier, models)
