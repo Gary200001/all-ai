@@ -7,9 +7,9 @@ codex:
   light: gpt-6-luna
   standard: gpt-6.2-sol
   heavy: gpt-6.2-astra
-gemini:   # via Antigravity CLI `agy models` (2026-12-06); tier mapping inferred from names, adjust if survey disagrees
+gemini:   # agy models (2026-12-06). Google: Hydrogen=fast daily, Neon=sweet spot (cheaper than Carbon), Carbon=deepest long-horizon
   light: gemini-4-hydrogen-low
-  standard: gemini-4-carbon-medium
-  heavy: gemini-4-neon-high
+  standard: gemini-4-neon-medium
+  heavy: gemini-4-carbon-high
 ollama:
   light: "qwen-tw:latest"

@@ -97,7 +97,7 @@ async def ask_codex(task: str, workdir: str, task_type: str | None = None, tier:
 async def ask_gemini(task: str, workdir: str, task_type: str | None = None, tier: str | None = None,
                      model: str | None = None, allow_write: bool = True,
                      images: list[str] | None = None) -> dict:
-    """交給 Gemini 讀大量內容、長文件閱讀、查資料。走 Antigravity CLI（agy），用 Gemini 額度（與 Claude/Codex 額度分開）。成本依 tier：light(Hydrogen) 低、standard(Carbon) 中、heavy(Neon) 高。
+    """交給 Gemini 讀大量內容、長文件閱讀、查資料。走 Antigravity CLI（agy），用 Gemini 額度（與 Claude/Codex 額度分開）。成本依 tier：light(Hydrogen) 低、standard(Neon) 中、heavy(Carbon) 高。
     適合：大量文件閱讀與整理。先用 task_type 查 list_workers 的 routing 表；沒有對應類型再用 tier（預設 standard）。
     純諮詢請設 allow_write=False（plan 唯讀模式，可能先產生計畫而非直接答覆）。workdir 規則同 ask_claude。
     最多等約 45 秒；沒做完回 job_id，之後用 get_result 查。"""
