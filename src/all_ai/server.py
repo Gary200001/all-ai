@@ -13,8 +13,8 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 
 from . import debate as debate_mod
-from . import logbook, ollama
-from .config import CONFIG_DIR, load_models, load_routing
+from . import logbook, ollama, survey
+from .config import load_models, load_routing
 from .jobs import JobManager
 from .routing import RoutingError, resolve
 from .safety import SafetyError, is_callee, scrub_env, validate_workdir
@@ -240,8 +240,8 @@ async def _check_worker(name: str) -> dict:
 
 
 def _pending_survey() -> str | None:
-    p = CONFIG_DIR / "routing.proposed.yaml"
-    return str(p) if p.exists() else None
+    p = survey.pending_survey(survey.PROJECT_DIR)
+    return str(p) if p else None
 
 
 @mcp.tool()
@@ -262,6 +262,30 @@ async def list_workers() -> dict:
         workers["ollama"] = {"available": False, "reason": str(e), "models": models.get("ollama", {})}
     routing = {k: {"primary": asdict(v.primary), "backup": asdict(v.backup)} for k, v in load_routing().items()}
     return {"workers": workers, "routing": routing, "rules": RULES, "pending_survey": _pending_survey()}
+
+
+@mcp.tool()
+async def survey_decisions() -> dict:
+    """列出每月模型調查產生的、等使用者決定的分派表變動（pending_survey 不是 null 時用）。
+    把每一項 choices 用「採用／維持原樣」選項呈現給使用者（能跳出選單的大腦就用選單），再用 apply_survey 套用使用者採用的項目。"""
+    if is_callee():
+        return dict(REFUSED)
+    try:
+        return survey.decisions(survey.PROJECT_DIR)
+    except survey.SurveyError as e:
+        return _fail(str(e))
+
+
+@mcp.tool()
+async def apply_survey(accepted_ids: list[str]) -> dict:
+    """只把使用者採用的變動（accepted_ids）寫入正式分派表 routing.yaml，刪除提案，提交並推上 GitHub，回傳摘要。
+    其餘項目維持原樣。必須是使用者明確選過才能呼叫。"""
+    if is_callee():
+        return dict(REFUSED)
+    try:
+        return await asyncio.to_thread(survey.apply_decisions, accepted_ids, survey.PROJECT_DIR)
+    except survey.SurveyError as e:
+        return _fail(str(e))
 
 
 def main() -> None:

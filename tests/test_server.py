@@ -169,3 +169,24 @@ async def test_check_worker_gemini_unknown_login(monkeypatch):
     monkeypatch.setattr(server.shutil, "which", lambda n: "C:/x/" + n)
     r = await server._check_worker("gemini")
     assert r["available"] is True and r["reason"] == "無法確認登入方式"
+
+
+async def test_survey_tools_callee_refused(monkeypatch):
+    monkeypatch.setenv("ALL_AI_CALLEE", "1")
+    assert (await server.survey_decisions())["status"] == "refused"
+    assert (await server.apply_survey(["c1"]))["status"] == "refused"
+
+
+async def test_survey_tools_none_pending(monkeypatch, tmp_path):
+    monkeypatch.delenv("ALL_AI_CALLEE", raising=False)
+    monkeypatch.setattr(server.survey, "PROJECT_DIR", tmp_path)
+    assert (await server.survey_decisions())["choices"] == []
+    assert (await server.apply_survey(["c1"]))["status"] == "failed"
+
+
+async def test_list_workers_reports_pending_survey(stub, monkeypatch, tmp_path):
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "routing.proposed.yaml").write_text("x: 1", "utf-8")
+    monkeypatch.setattr(server.survey, "PROJECT_DIR", tmp_path)
+    monkeypatch.setattr(server, "_check_worker", _fake_check)
+    assert (await server.list_workers())["pending_survey"].endswith("routing.proposed.yaml")
