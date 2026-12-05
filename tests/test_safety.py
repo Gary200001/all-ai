@@ -160,3 +160,14 @@ def test_scrub_keeps_subscription_login_and_normal_vars():
             "CLAUDE_CONFIG_DIR": "d", "PYTHONUTF8": "1"}
     env = scrub_env(dict(keep))
     assert all(env[k] == v for k, v in keep.items())
+
+
+def test_blocked_patterns_also_cover_the_usual_ways_around_the_basic_ones():
+    # equivalents and wrappers of the original entries: other package managers / installers, a shell wrapped around rm/del,
+    # whole-tree deletion by git or robocopy, and anything that leaves the machine through git
+    for p in ["pip3 install", "pip uninstall", "python -m pip", "python3 -m pip", "py -m pip", "pipx", "npx",
+              "npm uninstall", "npm ci", "pnpm install", "yarn install",
+              "cmd /c", "powershell", "pwsh",
+              "git clean", "git reset", "git push", "robocopy", "diskpart", "format", "taskkill", "Stop-Process"]:
+        assert p in BLOCKED_COMMAND_PATTERNS, p
+    assert len(BLOCKED_COMMAND_PATTERNS) == len(set(BLOCKED_COMMAND_PATTERNS))

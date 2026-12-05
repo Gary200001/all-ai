@@ -22,6 +22,11 @@ BLOCKED_COMMAND_PATTERNS: list[str] = [
     "pip install", "uv add", "uv pip install",
     "npm install", "npm i", "pnpm add", "yarn add",
     "winget", "choco", "scoop",
+    # the usual ways round the entries above (best effort: the real audit is the before/after file snapshot)
+    "pip3 install", "pip uninstall", "python -m pip", "python3 -m pip", "py -m pip", "pipx", "npx",
+    "npm uninstall", "npm ci", "pnpm install", "yarn install",
+    "cmd /c", "powershell", "pwsh",
+    "git clean", "git reset", "git push", "robocopy", "diskpart", "format", "taskkill", "Stop-Process",
 ]
 
 _QUOTA_RE = re.compile(
