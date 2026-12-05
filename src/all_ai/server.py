@@ -12,6 +12,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
+from . import debate as debate_mod
 from . import logbook, ollama
 from .config import CONFIG_DIR, load_models, load_routing
 from .jobs import JobManager
@@ -156,6 +157,39 @@ async def cancel(job_id: str) -> dict:
     if is_callee():
         return dict(REFUSED)
     return (await get_job_manager().cancel(job_id)).to_dict()
+
+
+@mcp.tool()
+async def debate(topic: str, workdir: str, participants: list[str] | None = None, files: list[str] | None = None,
+                 max_rounds: int = 2, tier: str | None = None, task_type: str | None = "figure_critique") -> dict:
+    """讓 2～3 個 AI（預設 codex 和 claude）針對一個主題辯論，全程唯讀、由呼叫站輪流轉述，AI 之間不直接互叫。
+    適合：示意圖或方案有不同意見時，要它們辯論出修改清單。files 可放圖片或檔案路徑（必須在 workdir 內）。
+    max_rounds 預設 2，上限 4。回傳 agreed（共識修改清單，可直接照做）與 disputed（未決點）。
+    你要把 disputed 的每一點用 A／B（／C）選項呈現給使用者（能跳出選單的大腦就用選單），標明是誰的主張；使用者選完，
+    併入共識清單成為最終修改清單，再用 ask_* 派一個 AI（預設 Claude）去改。
+    改完之後請停下來，除非使用者要求，不要自動再跑 debate。"""
+    if is_callee():
+        return dict(REFUSED)
+    parts = participants or ["codex", "claude"]
+    if not 2 <= len(parts) <= 3:
+        return _fail("participants 必須是 2～3 個")
+    if len(set(parts)) != len(parts) or any(p not in WORKERS for p in parts):
+        return _fail(f"participants 只能是不重複的 {', '.join(WORKERS)}")
+    try:
+        wd = validate_workdir(workdir)
+        paths = []
+        for f in files or []:
+            p = Path(f)
+            p = (wd / p).resolve() if not p.is_absolute() else p.resolve()
+            if not p.is_relative_to(wd) or not p.is_file():
+                return _fail(f"檔案必須存在於工作資料夾內：{f}")
+            paths.append(p)
+        res = await debate_mod.run_debate(topic=topic, participants=parts, workdir=wd, files=paths,
+                                          max_rounds=max(1, min(int(max_rounds), 4)), tier=tier,
+                                          task_type=task_type, jm=get_job_manager())
+    except (SafetyError, RoutingError) as e:
+        return _fail(str(e))
+    return asdict(res)
 
 
 # ------------------------------------------------------------ list_workers
