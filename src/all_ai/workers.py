@@ -98,7 +98,18 @@ def parse_output(worker: str, stdout: str, out_file: Path) -> str:
         except OSError:
             return stdout.strip()
     key = "result" if worker == "claude" else "response"
-    return (_json_field(stdout, key) or stdout).strip()
+    text = _json_field(stdout, key)
+    if text is None:
+        return stdout.strip()
+    if not text.strip() and worker == "gemini":
+        try:
+            denied = json.loads(stdout).get("denied_actions") or []
+        except (ValueError, AttributeError):
+            denied = []
+        if denied:
+            names = "、".join(sorted({str(d.get("display_name") or d.get("action")) for d in denied}))
+            return f"（agy 沒有給出答覆；它想執行的動作被拒絕了：{names}。非互動模式不允許指令，需要的話請改用其他方式）"
+    return text.strip()
 
 
 _SHIM_JS = re.compile(r'"%dp0%[\\/]+(?P<js>[^"]+?\.js)"', re.IGNORECASE)

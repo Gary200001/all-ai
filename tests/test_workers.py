@@ -140,3 +140,13 @@ def test_resolve_command_missing(monkeypatch):
 
     monkeypatch.setattr(workers.shutil, "which", lambda n: None)
     assert workers.resolve_command("nope") is None
+
+
+def test_parse_gemini_empty_response_reports_denied_actions(tmp_path):
+    out = '{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}'
+    ans = parse_output("gemini", out, tmp_path / "o")
+    assert "Bash" in ans and "拒絕" in ans and "{" not in ans
+
+
+def test_parse_gemini_empty_response_no_denied(tmp_path):
+    assert parse_output("gemini", '{"status":"SUCCESS","response":""}', tmp_path / "o") == ""
