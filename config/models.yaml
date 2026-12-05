@@ -1,0 +1,15 @@
+# verified 2026-12-06 (codex models_cache.json, `gemini --list-models`)
+claude:
+  light: haiku
+  standard: sonnet
+  heavy: opus
+codex:
+  light: gpt-6-luna
+  standard: gpt-6.2-sol
+  heavy: gpt-6.2-astra
+gemini:
+  light: gemini-3.1-flash-lite
+  standard: gemini-3.5-flash
+  heavy: gemini-2.5-pro
+ollama:
+  light: "qwen-tw:latest"
