@@ -276,3 +276,13 @@ def test_routing_with_unknown_worker_or_tier_is_rejected(tmp_path):
         p.write_text(yaml.safe_dump(d, allow_unicode=True), "utf-8")
         with pytest.raises(SurveyError, match=key):
             survey.validate_proposal(p)
+
+
+def test_local_facts_survive_any_ollama_error(tmp_path, monkeypatch):
+    async def boom():
+        raise survey.ollama.OllamaError("Ollama 回應格式不符，沒有模型清單")
+
+    monkeypatch.setattr(survey.ollama, "list_models", boom)
+    monkeypatch.setattr(survey, "_versions", lambda: {})
+    facts = survey.collect_local_facts(log_dir=tmp_path, probe=True)
+    assert "模型清單" in facts["ollama_models"]

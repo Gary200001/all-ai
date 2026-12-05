@@ -146,6 +146,8 @@ async def ask_ollama(task: str, text: str | None = None, files: list[str] | None
         return _fail(str(e))
     except ollama.OllamaDown as e:
         return _fail(str(e), "unavailable")
+    except ollama.OllamaError as e:
+        return _fail(str(e))
     secs = round(time.perf_counter() - t0, 2)
     try:
         logbook.write(logbook.CallRecord(
@@ -298,7 +300,7 @@ async def list_workers() -> dict:
         installed = await ollama.list_models()
         workers["ollama"] = {"available": True, "reason": None, "models": models.get("ollama", {}),
                              "installed": installed}
-    except ollama.OllamaDown as e:
+    except ollama.OllamaError as e:  # OllamaDown included: whatever is wrong with Ollama must not break the whole listing
         workers["ollama"] = {"available": False, "reason": str(e), "models": models.get("ollama", {})}
     routing = {k: {"primary": asdict(v.primary), "backup": asdict(v.backup)} for k, v in load_routing().items()}
     return {"workers": workers, "routing": routing, "rules": RULES, "pending_survey": _pending_survey()}

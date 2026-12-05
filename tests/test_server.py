@@ -268,3 +268,29 @@ async def test_check_worker_gemini_quota_used_up(monkeypatch):
     monkeypatch.setattr(server, "_run_status", run)
     r = await server._check_worker("gemini")
     assert r["available"] is False and "額度" in r["reason"] and "2026-12-06T00:54:24Z" in r["reason"]
+
+
+# ---- audit fixes (2026-12-06): any Ollama failure is a result, never an exception out of a tool
+async def test_ollama_error_is_a_failed_result(stub, monkeypatch):
+    from all_ai.ollama import OllamaError
+
+    async def boom(*a, **k):
+        raise OllamaError("Ollama 回應錯誤 500：boom")
+
+    monkeypatch.setattr(server.ollama, "ask", boom)
+    r = await server.ask_ollama("t", text="x")
+    assert r["status"] == "failed" and "500" in r["error"]
+
+
+async def test_list_workers_survives_an_ollama_error(stub, monkeypatch):
+    from all_ai.ollama import OllamaError
+
+    monkeypatch.setattr(server, "_check_worker", _fake_check)
+
+    async def boom():
+        raise OllamaError("Ollama 回應格式不符，沒有模型清單")
+
+    monkeypatch.setattr(server.ollama, "list_models", boom)
+    r = await server.list_workers()
+    assert r["workers"]["ollama"]["available"] is False and "模型清單" in r["workers"]["ollama"]["reason"]
+    assert r["workers"]["claude"]["available"] is True

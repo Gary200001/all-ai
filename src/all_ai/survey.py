@@ -125,8 +125,8 @@ def collect_local_facts(log_dir: Path = LOG_DIR, probe: bool = True) -> dict:
         facts["cli_versions"] = _versions()
         try:
             facts["ollama_models"] = asyncio.run(ollama.list_models())
-        except ollama.OllamaDown:
-            facts["ollama_models"] = "Ollama 服務沒有回應"
+        except ollama.OllamaError as e:  # OllamaDown included
+            facts["ollama_models"] = str(e)
     return facts
 
 
@@ -141,7 +141,7 @@ def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "
 2. 參考下面的本機事實（CLI 版本、Ollama 模型、過去 30 天各任務類型的使用統計：次數、失敗率、升級 heavy 比例、平均秒數）。
 3. 寫兩個檔案（都在目前資料夾底下）：
    - reports/model-survey-{month}.md：調查報告（中文），含每家模型整理、本機測試結果、建議理由。
-   - config/routing.proposed.yaml：建議的新分派表，格式與 config/routing.yaml 完全相同
+   - config/routing.proposed.yaml：建議的新分派表，格式與下面【現行分派表】完全相同
      （每個任務類型有 primary 和 backup，欄位 worker, model, tier, reason, paid），再加一個 changes 清單，
      每項 {{id, task_type, field, old, new, reason}}；id 用 c1、c2...，field 用 "primary.model"、"backup.worker" 這種路徑。
      只列真的有差異的項目。任何 paid: true 的選項不得放在 primary，也不要建議需要付費方案的選項。
