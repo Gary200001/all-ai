@@ -115,3 +115,23 @@ GitHub、Notion、Canva 等）；加了之後問它「你載入了哪些 MCP、�
 - 任務超過 600 秒會被結束；被叫的 AI 啟動的子行程（例如它自己開的 helper）會跟著一起結束，不會留在背景。
 - Codex 和 agy 的「不要越界」主要靠各家自己的沙箱或模式，呼叫站在它們前後各拍一次檔案快照比對，算是事後稽核，
   不是事前擋住。
+
+## 用手機控制電腦上的 AI
+
+手機只當遙控器，所有 AI 與 all-ai 仍在電腦上跑，用的還是訂閱額度。
+
+**Claude Code（已確認指令存在）**：在電腦上用終端機進專案資料夾執行
+
+```
+claude remote-control --name all-ai
+```
+
+然後在手機的 Claude App 或 claude.ai/code 找到這個工作階段就能接手。電腦必須開著、不睡眠、這個行程不能關。
+斷線後可用 `claude remote-control --continue` 接回（約 4 小時內）。
+已在跑的對話也可以用 `claude --remote-control` 開啟。大腦是 Claude Code，all-ai 的工具照常可用。
+
+**注意**
+- 手機上看得到的是同一個工作階段：電腦端要按的核准，手機也要按（或事先放行）。
+- 不要為了遠端控制把 all-ai 或電腦的連接埠開到公開網路（隧道、port forward）。
+- Codex、Gemini（agy）目前沒有確認過等價的手機遙控功能，先不要假設有。要遠端用它們，請先遙控 Claude Code，再由它透過 all-ai 派工。
+- 電腦要保持 VPN 等登入狀態是另一回事，AI 不處理帳密。
