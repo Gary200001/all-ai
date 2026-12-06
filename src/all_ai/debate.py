@@ -15,6 +15,13 @@ from .workers import WorkerCall
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 LABELS = "ABC"
+# Each opinion carried into a later round or a summary is clipped: prompts travel on the worker's command line (about
+# 32K characters on Windows), and Ollama's context is limited. The full opinions stay in the transcript and the raw result.
+MAX_OPINION_CHARS = 6000
+
+
+def _clip(text: str, limit: int = MAX_OPINION_CHARS) -> str:
+    return text if len(text) <= limit else text[:limit] + f"\n…（已截斷，原文 {len(text)} 字）"
 
 
 @dataclass
@@ -49,18 +56,26 @@ def _round1_prompt(topic: str, file_refs: str) -> str:
 
 def _later_prompt(topic: str, file_refs: str, agreed: list[str], others: dict[str, str]) -> str:
     agreed_txt = "\n".join(f"- {a}" for a in agreed) or "（尚無）"
-    others_txt = "\n\n".join(f"【{p} 最新意見】\n{t}" for p, t in others.items())
+    others_txt = "\n\n".join(f"【{p} 最新意見】\n{_clip(t)}" for p, t in others.items())
     return (f"主題：{topic}\n{file_refs}\n目前共識清單：\n{agreed_txt}\n\n{others_txt}\n\n"
             "請逐點回應對方，每行用下列標記開頭：\n同意: ...\n不同意: ...（說明理由）\n新提議: ...\n"
             "你只能讀取，不要修改任何檔案。")
 
 
 def _summary_prompt(topic: str, agreed: list[str], latest: dict[str, str]) -> str:
-    body = "\n\n".join(f"【{p}】\n{t}" for p, t in latest.items())
+    body = "\n\n".join(f"【{p}】\n{_clip(t)}" for p, t in latest.items())
     return (f"以下是各參與者在「{topic}」的最新意見。目前已確認的共識：{json.dumps(agreed, ensure_ascii=False)}。\n"
             "請整理，只回 JSON：{\"agreed\": [共識條目...], \"disputed\": [{\"point\": \"爭點\", "
             "\"positions\": {\"參與者名\": {\"position\": \"立場\", \"reason\": \"一兩句理由\"}}}]}。"
             "agreed 要包含先前共識加上這輪新達成的；雙方都同意的放 agreed，仍有分歧的放 disputed。\n\n" + body)
+
+
+def _valid_summary(data) -> bool:
+    """Ollama is a small local model: never trust the shape of what it returns."""
+    if not isinstance(data, dict) or not isinstance(data.get("agreed"), list) or not isinstance(data.get("disputed"), list):
+        return False
+    return all(isinstance(d, dict) and isinstance(d.get("positions"), dict)
+               and all(isinstance(v, dict) for v in d["positions"].values()) for d in data["disputed"])
 
 
 def _to_disputed(raw: list[dict], participants: list[str]) -> list[Disputed]:
@@ -68,10 +83,10 @@ def _to_disputed(raw: list[dict], participants: list[str]) -> list[Disputed]:
     for d in raw:
         opts = []
         for p in participants:
-            pos = d.get("positions", {}).get(p)
+            pos = d["positions"].get(p)
             if pos:
-                opts.append(Option(LABELS[len(opts)], p, pos.get("position", ""), pos.get("reason", "")))
-        out.append(Disputed(d.get("point", ""), opts))
+                opts.append(Option(LABELS[len(opts)], p, str(pos.get("position", "")), str(pos.get("reason", ""))))
+        out.append(Disputed(str(d.get("point", "")), opts))
     return out
 
 
@@ -126,14 +141,15 @@ async def run_debate(topic: str, participants: list[str], workdir: Path, files: 
 
         try:
             data = json.loads(await ollama.ask(_summary_prompt(topic, agreed, latest), json_mode=True))
-            if not isinstance(data, dict):
-                raise ValueError("not an object")
-            agreed = [str(a) for a in data.get("agreed", [])]
+            if not _valid_summary(data):
+                raise ValueError("unexpected shape")
+            agreed = [str(a) for a in data["agreed"]]
             result.agreed = agreed
-            result.disputed = _to_disputed(data.get("disputed", []), participants)
-        except (ollama.OllamaDown, ValueError) as e:
-            result.agreed = []
+            result.disputed = _to_disputed(data["disputed"], participants)
+        except (ollama.OllamaError, ValueError) as e:
+            result.agreed = list(agreed)  # keep what earlier rounds already settled
             result.error = ("Ollama 服務沒有回應，未整理共識" if isinstance(e, ollama.OllamaDown)
+                            else f"{e}，未整理共識" if isinstance(e, ollama.OllamaError)
                             else "Ollama 回傳格式錯誤，未整理共識")
             result.disputed = [Disputed("（未整理）各方最新原始意見",
                                         [Option(LABELS[i], p, t, "") for i, (p, t) in enumerate(latest.items())])]

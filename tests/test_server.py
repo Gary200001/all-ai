@@ -53,7 +53,7 @@ async def test_callee_can_list(stub, monkeypatch):
 
 
 async def test_bad_workdir_refused(stub):
-    r = await server.ask_claude("t", "C:\Windows")
+    r = await server.ask_claude("t", r"C:\Windows")
     assert r["status"] == "failed" and "工作資料夾" in r["error"]
 
 
@@ -92,7 +92,7 @@ async def test_ollama_reads_files_under_workdir(stub, wd, monkeypatch):
     (wd / "a.txt").write_text("內容", "utf-8")
     seen = {}
 
-    async def fake_summarize(task, chunks, model):
+    async def fake_summarize(task, chunks, model, images=None):
         seen["chunks"], seen["model"] = chunks, model
         return "摘要"
 
@@ -197,3 +197,100 @@ async def test_check_worker_gemini_looks_for_agy(monkeypatch):
     monkeypatch.setattr(server.shutil, "which", lambda n: seen.append(n) or None)
     r = await server._check_worker("gemini")
     assert seen == ["agy"] and r["available"] is False and "agy" in r["reason"]
+
+
+# ---- audit fixes (2026-12-06)
+async def test_image_outside_workdir_refused(stub, wd, tmp_path):
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(b"x")
+    r = await server.ask_codex("t", str(wd), images=[str(outside)])
+    assert r["status"] == "failed" and "工作資料夾" in r["error"] and stub.last is None
+
+
+async def test_image_dotdot_escape_refused(stub, wd, tmp_path):
+    (tmp_path / "secret.png").write_bytes(b"x")
+    r = await server.ask_codex("t", str(wd), images=[str(wd / ".." / "secret.png")])
+    assert r["status"] == "failed" and stub.last is None
+
+
+async def test_relative_image_resolved_inside_workdir(stub, wd):
+    (wd / "a.png").write_bytes(b"x")
+    await server.ask_codex("t", str(wd), images=["a.png"])
+    assert stub.last.images == [(wd / "a.png").resolve()]
+
+
+async def test_project_folder_is_read_only_for_workers(stub):
+    from all_ai.config import PROJECT_DIR
+
+    r = await server.ask_claude("t", str(PROJECT_DIR / "src"), allow_write=True)
+    assert r["status"] == "failed" and "呼叫站" in r["error"] and stub.last is None
+    r = await server.ask_claude("t", str(PROJECT_DIR / "src"), allow_write=False)
+    assert r["status"] == "done"
+
+
+async def test_ollama_files_and_images_both_reach_the_model(stub, wd, monkeypatch):
+    (wd / "a.txt").write_text("內容", "utf-8")
+    (wd / "p.png").write_bytes(b"png")
+    seen = {}
+
+    async def fake_summarize(task, chunks, model, images=None):
+        seen["images"] = images
+        return "摘要"
+
+    monkeypatch.setattr(server.ollama, "summarize_chunks", fake_summarize)
+    r = await server.ask_ollama("t", files=["a.txt"], workdir=str(wd), images=[str(wd / "p.png")])
+    assert r["status"] == "done" and seen["images"] == [wd / "p.png"]
+
+
+GEMINI_USAGE = ("Gemini Models\tWeekly Limit Remaining\t96%\t2026-12-12T12:44:13Z\n"
+                "Gemini Models\tFive Hour Limit Remaining\t94%\t2026-12-06T00:54:24Z\n"
+                "Claude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\n")
+
+
+async def test_check_worker_gemini_reports_quota(monkeypatch):
+    monkeypatch.setattr(server.shutil, "which", lambda n: "C:/x/" + n)
+
+    async def run(argv):
+        assert argv[1:] == ["usage"]
+        return 0, GEMINI_USAGE
+
+    monkeypatch.setattr(server, "_run_status", run)
+    r = await server._check_worker("gemini")
+    assert r["available"] is True and r["quota"]["weekly_remaining"] == "96%" and r["quota"]["five_hour_remaining"] == "94%"
+
+
+async def test_check_worker_gemini_quota_used_up(monkeypatch):
+    monkeypatch.setattr(server.shutil, "which", lambda n: "C:/x/" + n)
+
+    async def run(argv):
+        return 0, GEMINI_USAGE.replace("Five Hour Limit Remaining\t94%", "Five Hour Limit Remaining\t0%")
+
+    monkeypatch.setattr(server, "_run_status", run)
+    r = await server._check_worker("gemini")
+    assert r["available"] is False and "額度" in r["reason"] and "2026-12-06T00:54:24Z" in r["reason"]
+
+
+# ---- audit fixes (2026-12-06): any Ollama failure is a result, never an exception out of a tool
+async def test_ollama_error_is_a_failed_result(stub, monkeypatch):
+    from all_ai.ollama import OllamaError
+
+    async def boom(*a, **k):
+        raise OllamaError("Ollama 回應錯誤 500：boom")
+
+    monkeypatch.setattr(server.ollama, "ask", boom)
+    r = await server.ask_ollama("t", text="x")
+    assert r["status"] == "failed" and "500" in r["error"]
+
+
+async def test_list_workers_survives_an_ollama_error(stub, monkeypatch):
+    from all_ai.ollama import OllamaError
+
+    monkeypatch.setattr(server, "_check_worker", _fake_check)
+
+    async def boom():
+        raise OllamaError("Ollama 回應格式不符，沒有模型清單")
+
+    monkeypatch.setattr(server.ollama, "list_models", boom)
+    r = await server.list_workers()
+    assert r["workers"]["ollama"]["available"] is False and "模型清單" in r["workers"]["ollama"]["reason"]
+    assert r["workers"]["claude"]["available"] is True

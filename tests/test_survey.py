@@ -155,16 +155,22 @@ def test_build_prompt_mentions_files_and_rules():
 
 
 class FakeJM:
-    def __init__(self, project, write=True):
-        self.project, self.write, self.call = project, write, None
+    def __init__(self, project, write=True, tamper=False, prop=None):
+        self.project, self.write, self.tamper, self.prop, self.call = project, write, tamper, prop, None
 
     async def submit(self, call, meta):
         from all_ai.jobs import JobResult
 
         self.call = call
         if self.write:
-            (self.project / "reports" / "model-survey-2026-12.md").write_text("# 報告", "utf-8")
-            (self.project / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(proposal(), allow_unicode=True), "utf-8")
+            wd = call.workdir
+            (wd / "reports").mkdir(exist_ok=True)
+            (wd / "config").mkdir(exist_ok=True)
+            (wd / "reports" / "model-survey-2026-12.md").write_text("# 報告", "utf-8")
+            (wd / "config" / "routing.proposed.yaml").write_text(
+                yaml.safe_dump(self.prop or proposal(), allow_unicode=True), "utf-8")
+            if self.tamper:  # what a prompt-injected Claude might try
+                (wd / "config" / "routing.yaml").write_text("hacked: true", "utf-8")
         return JobResult("j", "done", "claude", answer="ok")
 
     async def get_result(self, job_id, wait_s=45):  # pragma: no cover
@@ -177,7 +183,7 @@ def test_main_runs_claude_validates_and_commits(tmp_repo):
     rc = survey.main([], project_dir=tmp_repo, jm=jm, now=datetime(2026, 12, 1), push=False,
                      log_dir=tmp_repo / "nologs", probe=False)
     assert rc == 0
-    assert jm.call.worker == "claude" and jm.call.allow_write and jm.call.workdir == tmp_repo
+    assert jm.call.worker == "claude" and jm.call.allow_write and jm.call.workdir != tmp_repo
     assert set(jm.call.extra_allowed_tools) == {"WebSearch", "WebFetch"}
     log = subprocess.run(["git", "-C", str(tmp_repo), "log", "--format=%s", "-1"], capture_output=True, text=True).stdout
     assert "model survey" in log
@@ -188,3 +194,95 @@ def test_main_fails_when_proposal_missing(tmp_repo):
     rc = survey.main([], project_dir=tmp_repo, jm=FakeJM(tmp_repo, write=False), now=datetime(2026, 12, 1),
                      push=False, log_dir=tmp_repo / "nologs", probe=False)
     assert rc == 1
+
+
+# ---- audit fixes (2026-12-06)
+def _git_out(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True).stdout
+
+
+def test_commit_takes_only_the_named_paths(tmp_repo):
+    (tmp_repo / "other.txt").write_text("the user's own staged work", "utf-8")
+    subprocess.run(["git", "-C", str(tmp_repo), "add", "other.txt"], check=True, capture_output=True)
+    (tmp_repo / "reports" / "r.md").write_text("report", "utf-8")
+    survey.commit_and_push(tmp_repo, ["reports/r.md"], "docs: survey", push=False)
+    assert _git_out(tmp_repo, "show", "--name-only", "--format=", "HEAD").split() == ["reports/r.md"]
+    assert _git_out(tmp_repo, "diff", "--cached", "--name-only").split() == ["other.txt"]  # still waiting, untouched
+
+
+def test_commit_survives_a_path_git_has_never_seen(tmp_repo):
+    (tmp_repo / "reports" / "r.md").write_text("report", "utf-8")
+    survey.commit_and_push(tmp_repo, ["reports/r.md", "config/never-existed.yaml"], "docs: survey", push=False)
+    assert _git_out(tmp_repo, "show", "--name-only", "--format=", "HEAD").split() == ["reports/r.md"]
+
+
+def test_survey_claude_works_in_a_scratch_folder_and_cannot_touch_the_live_config(tmp_repo):
+    (tmp_repo / "config" / "routing.proposed.yaml").unlink()
+    for cmd in (["add", "-A"], ["commit", "-qm", "no pending proposal"]):  # a clean start: the survey adds the proposal itself
+        subprocess.run(["git", "-C", str(tmp_repo), *cmd], check=True, capture_output=True)
+    before = (tmp_repo / "config" / "routing.yaml").read_text("utf-8")
+    jm = FakeJM(tmp_repo, tamper=True)
+    rc = survey.main([], project_dir=tmp_repo, jm=jm, now=datetime(2026, 12, 1), push=False,
+                     log_dir=tmp_repo / "nologs", probe=False)
+    assert rc == 0
+    assert (tmp_repo / "config" / "routing.yaml").read_text("utf-8") == before
+    assert not jm.call.workdir.resolve().is_relative_to(tmp_repo.resolve()) and not jm.call.workdir.exists()
+    assert (tmp_repo / "reports" / "model-survey-2026-12.md").exists()
+    assert survey.pending_survey(tmp_repo) is not None
+    assert _git_out(tmp_repo, "show", "--name-only", "--format=", "HEAD").split() == [
+        "config/routing.proposed.yaml", "reports/model-survey-2026-12.md"]
+
+
+def test_survey_rejects_an_invalid_proposal_before_it_enters_the_project(tmp_repo):
+    (tmp_repo / "config" / "routing.proposed.yaml").unlink()
+    bad = proposal()
+    bad["code_impl"]["primary"]["paid"] = True
+    rc = survey.main([], project_dir=tmp_repo, jm=FakeJM(tmp_repo, prop=bad), now=datetime(2026, 12, 1), push=False,
+                     log_dir=tmp_repo / "nologs", probe=False)
+    assert rc == 1 and survey.pending_survey(tmp_repo) is None
+
+
+@pytest.mark.parametrize("change", [
+    {"task_type": "no_such_task", "field": "primary.model"},
+    {"task_type": "code_impl", "field": "nope.model"},
+    {"task_type": "code_impl", "field": "primary.model.deeper"},
+    {"task_type": "code_impl", "field": "model"},
+])
+def test_malformed_change_is_a_survey_error_not_a_raw_exception(tmp_repo, change):
+    d = proposal()
+    d["changes"][0].update(change)
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError):
+        survey.apply_decisions(["c1"], tmp_repo, push=False)
+
+
+@pytest.mark.parametrize("field,new,match", [
+    ("primary.paid", False, "paid"), ("backup.paid", False, "paid"),     # the paid flag is never changed by a survey
+    ("primary.worker", "chatgpt", "worker"), ("primary.tier", "ultra", "tier"),
+])
+def test_survey_cannot_change_paid_flag_or_introduce_unknown_worker_or_tier(tmp_repo, field, new, match):
+    d = proposal()
+    d["changes"][0].update(field=field, new=new, old="x")
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(d, allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError, match=match):
+        survey.apply_decisions(["c1"], tmp_repo, push=False)
+
+
+def test_routing_with_unknown_worker_or_tier_is_rejected(tmp_path):
+    for key, bad in (("worker", "chatgpt"), ("tier", "ultra")):
+        d = proposal()
+        d["ideation"]["backup"][key] = bad
+        p = tmp_path / f"{key}.yaml"
+        p.write_text(yaml.safe_dump(d, allow_unicode=True), "utf-8")
+        with pytest.raises(SurveyError, match=key):
+            survey.validate_proposal(p)
+
+
+def test_local_facts_survive_any_ollama_error(tmp_path, monkeypatch):
+    async def boom():
+        raise survey.ollama.OllamaError("Ollama 回應格式不符，沒有模型清單")
+
+    monkeypatch.setattr(survey.ollama, "list_models", boom)
+    monkeypatch.setattr(survey, "_versions", lambda: {})
+    facts = survey.collect_local_facts(log_dir=tmp_path, probe=True)
+    assert "模型清單" in facts["ollama_models"]

@@ -188,3 +188,57 @@ async def test_non_object_ollama_json_falls_back(wd, monkeypatch, bad):
     monkeypatch.setattr(debate_mod.ollama, "ask", ask)
     r = await run(StubJM(), wd)
     assert r.agreed == [] and "Ollama" in r.error and r.disputed
+
+
+# ---- audit fixes (2026-12-06)
+@pytest.mark.parametrize("bad", [
+    {},                                                   # no keys: must not read as "everyone agrees"
+    {"agreed": [], "disputed": [1]},                      # non-object dispute
+    {"agreed": "x", "disputed": []},                      # agreed is not a list
+    {"agreed": [], "disputed": "x"},                      # disputed is not a list
+    {"agreed": [], "disputed": [{"point": "p", "positions": {"codex": "just text"}}]},   # position is not an object
+    {"agreed": [], "disputed": [{"point": "p", "positions": []}]},                       # positions is not an object
+])
+async def test_wrong_shaped_ollama_json_keeps_raw_opinions(wd, monkeypatch, bad):
+    ollama_script(monkeypatch, [bad])
+    r = await run(StubJM(), wd)
+    assert r.agreed == [] and "格式" in r.error and r.rounds == 1
+    assert [o.participant for o in r.disputed[0].options] == ["codex", "claude"]
+    assert "codex-R1-意見" in r.disputed[0].options[0].position
+
+
+async def test_ollama_http_error_keeps_raw_opinions(wd, monkeypatch):
+    from all_ai.ollama import OllamaError
+
+    async def boom(*a, **k):
+        raise OllamaError("Ollama 回應錯誤 500：boom")
+
+    monkeypatch.setattr(debate_mod.ollama, "ask", boom)
+    r = await run(StubJM(), wd)
+    assert "500" in r.error and r.disputed and r.agreed == []
+
+
+async def test_valid_empty_disputed_still_means_agreement(wd, monkeypatch):
+    ollama_script(monkeypatch, [{"agreed": ["只有共識"], "disputed": []}])
+    r = await run(StubJM(), wd)
+    assert r.agreed == ["只有共識"] and r.disputed == [] and r.error is None
+
+
+def test_later_round_prompt_stays_under_the_windows_command_line_limit():
+    long = {"codex": "字" * 18000, "gemini": "x" * 18000}
+    p = debate_mod._later_prompt("主題", "", ["共識"], long)
+    assert len(p) < 20000 and "已截斷" in p
+
+
+async def test_three_way_debate_with_long_answers_does_not_overflow(wd, monkeypatch):
+    ollama_script(monkeypatch, [DISPUTE, AGREED])
+
+    class Long(StubJM):
+        async def submit(self, call, meta):
+            r = await super().submit(call, meta)
+            r.answer = "長" * 18000
+            return r
+
+    jm = Long()
+    await run(jm, wd, participants=["codex", "claude", "gemini"])
+    assert max(len(c.task) for c in jm.calls) < 28000
