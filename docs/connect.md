@@ -133,5 +133,7 @@ claude remote-control --name all-ai
 **注意**
 - 手機上看得到的是同一個工作階段：電腦端要按的核准，手機也要按（或事先放行）。
 - 不要為了遠端控制把 all-ai 或電腦的連接埠開到公開網路（隧道、port forward）。
-- Codex、Gemini（agy）目前沒有確認過等價的手機遙控功能，先不要假設有。要遠端用它們，請先遙控 Claude Code，再由它透過 all-ai 派工。
+- **Codex**：OpenAI 的 ChatGPT 手機 App 可遙控電腦上的 Codex，但 2026-12-06 查到的官方說明是只支援 macOS 版 Codex 桌面程式；Windows 版與 CLI 還不能設定手機遙控。你是 Windows，所以目前用不到。
+- **Gemini（agy）**：沒有確認過等價功能，先不要假設有。
+- 要遠端用 Codex 或 Gemini，請先遙控 Claude Code，再由它透過 all-ai 派工。
 - 電腦要保持 VPN 等登入狀態是另一回事，AI 不處理帳密。
