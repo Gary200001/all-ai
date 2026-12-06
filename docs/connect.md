@@ -89,9 +89,9 @@ agy 的無人值守模式（`-p`）跟 Claude、Codex 不一樣，用之前要�
    只回「已建立執行計畫：implementation_plan.md」的連結，沒有答案（它在等一個無人值守時不會來的核准）。
    所以呼叫站在唯讀的 Gemini 任務前面自動加一段「純諮詢，直接用文字回答，不要建立計畫或檔案」的前綴（同樣 4 次實測 4 次直接回答），
    萬一還是只回計畫檔連結，會回 `status: failed` 並建議重試，不會把連結當答案。
-6. **徹底解決第 3 點需要改你自己的 agy 設定，所以沒有動。** 做法是在 `~/.gemini/antigravity-cli/settings.json`
+6. **徹底解決第 3 點需要改你自己的 agy 設定，已在 2026-12-06 經你同意建立。** 做法是在 `~/.gemini/antigravity-cli/settings.json`
    加一條允許規則：`read_file(C:/Users/<使用者名稱>/.gemini/skills)`（磁碟機代號加正斜線、資料夾形式才有效）。
-   這是改你個人的 agy 設定，要你同意才做。
+   檔案：`~/.gemini/antigravity-cli/settings.json`；要撤銷就刪掉這個檔案。
 
 ## worker 的隔離
 
