@@ -226,6 +226,6 @@ async def test_runaway_output_is_capped_in_memory(logs, wd, monkeypatch):
 
 async def test_gemini_plan_pointer_instead_of_an_answer_is_a_failure_not_a_done(logs, wd):
     out = ('{"status":"SUCCESS","response":"已建立執行計畫：[implementation_plan.md]'
-           '(file:///C:/Users/<使用者名稱>/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
+           '(file:///C:/Users/someone/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
     r = await make(logs).submit(call("echo:" + out, worker="gemini", wd=wd), {})
     assert r.status == "failed" and "計畫" in r.error and "重試" in r.error and r.answer == ""

@@ -1,7 +1,7 @@
 [project]
 name = "all-ai"
 version = "0.1.0"
-description = "Add your description here"
+description = "Local MCP relay that lets one AI delegate work to Claude, Codex, Gemini and Ollama"
 readme = "README.md"
 authors = [
     { name = "Gary200001", email = "209589161+Gary200001@users.noreply.github.com" }

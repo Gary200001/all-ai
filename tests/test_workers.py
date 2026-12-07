@@ -209,7 +209,7 @@ def test_gemini_consult_prompt_asks_for_a_direct_answer_instead_of_a_plan(tmp_pa
 
 
 POINTER = ('{"status":"SUCCESS","response":"已建立執行計畫：[implementation_plan.md]'
-           '(file:///C:/Users/<使用者名稱>/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
+           '(file:///C:/Users/someone/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
 
 
 def test_a_plan_pointer_instead_of_an_answer_is_detected_only_for_a_short_gemini_reply():
