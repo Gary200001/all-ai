@@ -38,7 +38,7 @@ tool_timeout_sec = 900
 {
   "mcpServers": {
     "all-ai": {
-      "command": "C:\Users\<使用者名稱>\.venvs\all-ai\Scripts\all-ai.exe",
+      "command": "C:\\Users\\<使用者名稱>\\.venvs\\all-ai\\Scripts\\all-ai.exe",
       "env": { "ALL_AI_BRAIN": "gemini" }
     }
   }
