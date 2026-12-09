@@ -294,3 +294,19 @@ async def test_list_workers_survives_an_ollama_error(stub, monkeypatch):
     r = await server.list_workers()
     assert r["workers"]["ollama"]["available"] is False and "模型清單" in r["workers"]["ollama"]["reason"]
     assert r["workers"]["claude"]["available"] is True
+
+
+async def test_ask_ollama_writes_a_live_log(stub, monkeypatch, tmp_path):
+    from all_ai import liveview
+    monkeypatch.setattr(liveview, "LIVE_DIR", tmp_path / "live")
+
+    async def fake(*a, **k):
+        return "本地回答"
+
+    monkeypatch.setattr(server.ollama, "ask", fake)
+    r = await server.ask_ollama("打招呼", text="x")
+    assert r["status"] == "done"
+    logs = list((tmp_path / "live").glob("ollama_*.log"))
+    assert len(logs) == 1
+    text = logs[0].read_text(encoding="utf-8")
+    assert "本地回答" in text and "done" in text

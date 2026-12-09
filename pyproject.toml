@@ -16,6 +16,7 @@ dependencies = [
 [project.scripts]
 all-ai = "all_ai.server:main"
 all-ai-survey = "all_ai.survey:main"
+all-ai-view = "all_ai.view:main"
 
 [build-system]
 requires = ["uv_build>=0.11.9,<0.12.0"]

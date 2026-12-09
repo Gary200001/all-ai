@@ -138,18 +138,21 @@ claude remote-control --name all-ai
 - 要遠端用 Codex 或 Gemini，請先遙控 Claude Code，再由它透過 all-ai 派工。
 - 電腦要保持 VPN 等登入狀態是另一回事，AI 不處理帳密。
 
-## 看 AI 即時在做什麼（即時視窗）
+## 看 AI 即時在做什麼（all-ai-view）
 
-all-ai 開 CLI 時預設不顯示視窗，但每個工作的輸出都會邊跑邊寫進 `%LOCALAPPDATA%\ai-relay\live\<worker>_<工作編號>.log`
-（保留 24 小時，之後自動清掉；開頭有任務前 300 字，結尾有狀態與用時）。想直接看，開 PowerShell 執行
-`Get-Content <那個檔> -Wait`。
+每個工作的輸出都會邊跑邊寫進 `%LOCALAPPDATA%\ai-relay\live\<worker>_<工作編號>.log`（保留 24 小時，之後自動清掉；
+開頭有任務前 300 字，結尾有狀態與用時）。all-ai 不會彈出任何視窗。要看，開一個固定的儀表板：
 
-要自動彈視窗：在 all-ai 的環境變數加 `ALL_AI_SHOW=1`（預設關）。每個工作會彈出一個 PowerShell 視窗即時顯示該 log，
-視窗標題只有「all-ai 哪個 AI 工作編號」，不含任務內容；工作結束後視窗不會自己關，看完手動關掉。
+```
+C:\Users\Gary\.venvs\all-ai\Scripts\all-ai-view.exe
+```
 
-- Claude Code：`claude mcp remove all-ai` 後重新 `claude mcp add --scope user all-ai -e ALL_AI_BRAIN=claude-code -e ALL_AI_SHOW=1 -- C:\Users\Gary\.venvs\all-ai\Scripts\all-ai.exe`
-- Codex：在 `[mcp_servers.all-ai.env]` 加 `ALL_AI_SHOW = "1"`
-- Gemini（agy）：重新 `agy mcp add -e ALL_AI_BRAIN=gemini -e ALL_AI_SHOW=1 all-ai <exe 路徑>`
+- 一個視窗、2×2 四格：Claude、Codex、Gemini、Ollama，各顯示自己最新工作的輸出。只讀，不能打字。
+- 只往下追加文字，不重畫，所以不閃；有新工作時該格清空重新開始。
+- 格子標題：工作編號、狀態、用時。跑中黃、完成綠、失敗紅；跑中超過 5 分鐘沒新輸出會標「久未更新」。
+- 每格最多保留最近 2000 行。預設置頂；不要置頂加 `--no-top`；視窗大小位置會記在 `%LOCALAPPDATA%\ai-relay\view.json`。
+- 不想開儀表板也行：在 PowerShell 用 `Get-Content <log 檔> -Wait` 追單一個工作。
+- 沒有 all-ai-view.exe（舊環境）時：在專案資料夾執行 `uv sync`，或用 `python -m all_ai.view`。
 
 限制：各家 CLI 在無人值守模式下輸出時機不同。Codex 會陸續印進度；Claude `-p` 和 `agy -p` 通常跑完才一次輸出，
-所以視窗常常先空白一陣子，最後才出現內容。
+所以格子常常先空白一陣子，最後才出現內容。

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import time
+import uuid
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 
 from . import debate as debate_mod
-from . import logbook, ollama, survey
+from . import liveview, logbook, ollama, survey
 from .config import load_models, load_routing
 from .jobs import JobManager
 from .routing import RoutingError, resolve
@@ -129,10 +130,12 @@ async def ask_ollama(task: str, text: str | None = None, files: list[str] | None
         return _fail("files 需要同時指定 workdir")
     t0 = time.perf_counter()
     m = model or ollama.DEFAULT_MODEL
+    live = liveview.LiveLog(liveview.LIVE_DIR, uuid.uuid4().hex[:12], "ollama", task)
     try:
         imgs = [Path(p) for p in images or []]
         for p in imgs:
             if not p.is_file():
+                live.finish("failed", time.perf_counter() - t0)
                 return _fail(f"圖片檔案不存在：{p}")
         if files:
             wd = validate_workdir(workdir, allow_write=False)
@@ -143,12 +146,17 @@ async def ask_ollama(task: str, text: str | None = None, files: list[str] | None
         else:
             answer = await ollama.ask(task, text=text, images=imgs, model=m)
     except SafetyError as e:
+        live.finish("failed", time.perf_counter() - t0)
         return _fail(str(e))
     except ollama.OllamaDown as e:
+        live.finish("unavailable", time.perf_counter() - t0)
         return _fail(str(e), "unavailable")
     except ollama.OllamaError as e:
+        live.finish("failed", time.perf_counter() - t0)
         return _fail(str(e))
     secs = round(time.perf_counter() - t0, 2)
+    live.write(answer.encode("utf-8"))
+    live.finish("done", secs)
     try:
         logbook.write(logbook.CallRecord(
             ts=datetime.now().isoformat(timespec="seconds"), brain=os.environ.get("ALL_AI_BRAIN"),
