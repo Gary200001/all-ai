@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import logbook, snapshot
+from . import liveview, logbook, snapshot
 from .config import LOG_DIR
 from .safety import looks_like_quota_error, scrub_env
 from .winjob import ProcessJob
@@ -72,12 +72,16 @@ async def kill_tree(proc: asyncio.subprocess.Process) -> None:
 
 class JobManager:
     def __init__(self, wait_s: float = 45, hard_timeout_s: float = 600, argv_builder=build_argv,
-                 log_dir=LOG_DIR, keep_finished: int = 200):
+                 log_dir=LOG_DIR, keep_finished: int = 200, live_dir=None, show=None,
+                 window_opener=None):
         self.wait_s = wait_s
         self.hard_timeout_s = hard_timeout_s
         self.argv_builder = argv_builder
         self.log_dir = log_dir
         self.keep_finished = keep_finished
+        self.live_dir = liveview.LIVE_DIR if live_dir is None else live_dir  # looked up late so tests can redirect it
+        self.show = liveview.show_enabled() if show is None else show
+        self.window_opener = window_opener or liveview.open_window
         self._jobs: dict[str, _Job] = {}
         self._locks: dict[str, asyncio.Lock] = {}
 
@@ -168,6 +172,8 @@ class JobManager:
         call = job.call
         out_file = _out_path(job)
         pjob = job.pjob = ProcessJob()
+        live = None
+        t0 = time.perf_counter()
         try:
             argv = self.argv_builder(call, out_file)
             cmd = resolve_command(argv[0])
@@ -193,13 +199,15 @@ class JobManager:
             except FileNotFoundError:
                 result.status, result.error = "unavailable", f"找不到 {call.worker} 指令，請確認已安裝並登入"
                 return
+            live = liveview.LiveLog(self.live_dir, job.id, call.worker, call.task, self.show, self.window_opener)
+            liveview.prune(self.live_dir)
             job.proc = proc
             pjob.assign(proc.pid)  # from here on every helper the CLI starts belongs to the job
             if job.cancel_requested:  # cancelled while the process was being started
                 await self._kill(job)
             out_buf, err_buf = bytearray(), bytearray()
-            readers = [asyncio.ensure_future(_drain(proc.stdout, out_buf, "head")),
-                       asyncio.ensure_future(_drain(proc.stderr, err_buf, "tail"))]
+            readers = [asyncio.ensure_future(_drain(proc.stdout, out_buf, "head", live)),
+                       asyncio.ensure_future(_drain(proc.stderr, err_buf, "tail", live))]
             try:
                 await asyncio.wait_for(_exited(proc), self.hard_timeout_s)
             except asyncio.TimeoutError:
@@ -231,6 +239,8 @@ class JobManager:
             result.status = "done"
             result.answer = parse_output(call.worker, out, out_file)
         finally:
+            if live is not None:
+                live.finish(result.status, time.perf_counter() - t0)
             pjob.close()  # KILL_ON_JOB_CLOSE: nothing the worker started outlives its job
             try:
                 out_file.unlink()
@@ -256,12 +266,14 @@ def _out_path(job: _Job) -> Path:
     return Path(tempfile.gettempdir()) / f"all_ai_out_{job.id}.txt"
 
 
-async def _drain(stream: asyncio.StreamReader, buf: bytearray, keep: str) -> None:
+async def _drain(stream: asyncio.StreamReader, buf: bytearray, keep: str, live=None) -> None:
     """Read a pipe to its end but keep at most MAX_STREAM bytes: the head of stdout (the answer), the tail of stderr (the error)."""
     while True:
         chunk = await stream.read(65536)
         if not chunk:
             return
+        if live is not None:
+            live.write(chunk)
         if keep == "head":
             room = MAX_STREAM - len(buf)
             if room > 0:
