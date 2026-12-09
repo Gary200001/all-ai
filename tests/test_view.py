@@ -116,3 +116,68 @@ def test_dashboard_builds_and_refreshes(tmp_path):
     assert "hi" in d.panes["claude"].text.get("1.0", "end")
     assert "完成" in d.panes["claude"].title.cget("text")
     root.destroy()
+
+
+def _project(tmp_path):
+    import yaml
+    from all_ai import view_routing as vr
+    (tmp_path / "config").mkdir(parents=True)
+    routing = {"code_impl": {
+        "primary": {"worker": "claude", "model": None, "tier": "standard", "reason": "r", "paid": False},
+        "backup": {"worker": "codex", "model": None, "tier": "standard", "reason": "b", "paid": False}}}
+    (tmp_path / "config" / "routing.yaml").write_text(vr.HEADER + yaml.safe_dump(routing, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    (tmp_path / "config" / "models.yaml").write_text("claude: {light: haiku}\nollama: {light: qwen}\n", encoding="utf-8")
+    import subprocess
+    for a in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"], ["add", "-A"], ["commit", "-qm", "i"]):
+        subprocess.run(["git", "-C", str(tmp_path), *a], capture_output=True)
+    return tmp_path
+
+
+def test_dashboard_routing_tab_saves_an_edit(tmp_path):
+    import yaml
+    tk = pytest.importorskip("tkinter")
+    proj = _project(tmp_path / "proj")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    d = view.Dashboard(root, tmp_path / "live", topmost=False, state_file=tmp_path / "v.json", project_dir=proj, log_dir=tmp_path / "logs")
+    tab = d.routing_tab
+    assert not tab.dirty()
+    tab.vars[("code_impl", "primary", "worker")].set("codex")
+    assert tab.dirty()
+    tab.save()
+    data = yaml.safe_load((proj / "config" / "routing.yaml").read_text(encoding="utf-8"))
+    assert data["code_impl"]["primary"]["worker"] == "codex" and data["code_impl"]["primary"]["paid"] is False
+    assert not tab.dirty()
+    root.destroy()
+
+
+def test_dashboard_debates_tab_lists_a_debate(tmp_path):
+    import json
+    tk = pytest.importorskip("tkinter")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    from datetime import datetime
+    rec = {"ts": datetime.now().isoformat(timespec="seconds"), "brain": "debate", "worker": "claude+codex", "model": None, "tier": None,
+           "task_type": "debate", "workdir": "", "task": "要用 A 還是 B", "status": "done",
+           "result_full": json.dumps([{"round": 1, "participant": "claude", "text": "選 A"}], ensure_ascii=False),
+           "result_summary": "1 輪", "changes": {}, "seconds": 1.0, "extra": {}}
+    (logs / "calls.jsonl").write_text(json.dumps(rec, ensure_ascii=False) + "\n", encoding="utf-8")
+    proj = _project(tmp_path / "proj")
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    root.withdraw()
+    d = view.Dashboard(root, tmp_path / "live", topmost=False, state_file=tmp_path / "v.json", project_dir=proj, log_dir=logs)
+    t = d.debates_tab
+    assert t.debate_list.size() == 1
+    t.debate_list.selection_set(0)
+    t._show(t.debate_list, t.debates, view_debates_format)
+    assert "選 A" in t.text.get("1.0", "end")
+    root.destroy()
+
+
+from all_ai.view_debates import format_debate as view_debates_format  # noqa: E402

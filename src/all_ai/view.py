@@ -147,18 +147,30 @@ class Pane:
 
 
 class Dashboard:
-    def __init__(self, root, directory=LIVE_DIR, topmost: bool = True, state_file=STATE_FILE) -> None:
+    def __init__(self, root, directory=LIVE_DIR, topmost: bool = True, state_file=STATE_FILE,
+                 project_dir=None, log_dir=None) -> None:
         import tkinter as tk
+        from tkinter import ttk
+        from .config import PROJECT_DIR
+        from .view_tabs import DebatesTab, RoutingTab
         self.root, self.directory, self.state_file = root, Path(directory), Path(state_file)
-        root.title("all-ai 即時儀表板")
+        root.title("all-ai 儀表板")
         root.attributes("-topmost", bool(topmost))
         root.geometry(self._load_geometry())
-        root.grid_rowconfigure(0, weight=1)
+        self.notebook = ttk.Notebook(root)
+        self.notebook.pack(fill="both", expand=True)
+        live = tk.Frame(self.notebook)
+        live.grid_rowconfigure(0, weight=1)
         for i in range(len(WORKERS)):
-            root.grid_columnconfigure(i, weight=1)
+            live.grid_columnconfigure(i, weight=1)
+        self.notebook.add(live, text="  即時  ")
+        self.routing_tab = RoutingTab(self.notebook, project_dir or PROJECT_DIR)
+        self.notebook.add(self.routing_tab.frame, text="  分派表  ")
+        self.debates_tab = DebatesTab(self.notebook, log_dir)
+        self.notebook.add(self.debates_tab.frame, text="  討論過程  ")
         self.panes: dict[str, Pane] = {}
         for i, w in enumerate(WORKERS):
-            pane = Pane(tk, root, w)
+            pane = Pane(tk, live, w)
             pane.frame.grid(row=0, column=i, sticky="nsew", padx=2, pady=2)
             self.panes[w] = pane
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -170,6 +182,10 @@ class Dashboard:
             return "1500x600"
 
     def close(self) -> None:
+        if self.routing_tab.dirty():
+            from tkinter import messagebox
+            if not messagebox.askyesno("分派表還沒儲存", "分派表有尚未儲存的修改，確定要關閉並放棄嗎？"):
+                return
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps({"geometry": self.root.geometry()}), encoding="utf-8")
@@ -211,6 +227,12 @@ class Dashboard:
 
     def tick(self) -> None:
         self.refresh()
+        self._n = getattr(self, "_n", 0) + 1
+        if self._n % 10 == 0:  # about every 5 seconds
+            try:
+                self.debates_tab.refresh()
+            except Exception:
+                pass
         self.root.after(POLL_MS, self.tick)
 
 
