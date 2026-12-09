@@ -22,7 +22,7 @@ def test_latest_logs_picks_newest_per_worker(tmp_path):
     got = view.latest_logs(tmp_path)
     assert got["claude"] == new
     assert got["codex"].name == "codex_ccc.log"
-    assert got["gemini"] is None and got["ollama"] is None
+    assert got["gemini"] is None and "ollama" not in got
 
 
 def test_latest_logs_ignores_other_files_and_missing_dir(tmp_path):

@@ -149,7 +149,7 @@ G:\我的雲端硬碟\claude\AI串聯\scripts\all-ai-view.cmd
 
 這個 .cmd 用 pythonw 啟動，不會多開黑色視窗，可以建立桌面捷徑。
 
-- 一個視窗、2×2 四格：Claude、Codex、Gemini、Ollama，各顯示自己最新工作的輸出。只讀，不能打字。
+- 一個視窗、橫排三格：Claude、Codex、Gemini，各顯示自己最新工作的輸出（Ollama 不顯示）。只讀，不能打字。
 - 只往下追加文字，不重畫，所以不閃；有新工作時該格清空重新開始。
 - 格子標題：工作編號、狀態、用時。跑中黃、完成綠、失敗紅；跑中超過 5 分鐘沒新輸出會標「久未更新」。
 - 每格最多保留最近 2000 行。預設置頂；不要置頂加 `--no-top`；視窗大小位置會記在 `%LOCALAPPDATA%\ai-relay\view.json`。

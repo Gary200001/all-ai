@@ -11,8 +11,8 @@ from pathlib import Path
 
 from .liveview import LIVE_DIR
 
-WORKERS = ("claude", "codex", "gemini", "ollama")
-LABEL = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "ollama": "Ollama"}
+WORKERS = ("claude", "codex", "gemini")
+LABEL = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
 POLL_MS = 500
 MAX_LINES = 2000
 STALE_S = 300
@@ -153,21 +153,21 @@ class Dashboard:
         root.title("all-ai 即時儀表板")
         root.attributes("-topmost", bool(topmost))
         root.geometry(self._load_geometry())
-        for i in range(2):
-            root.grid_rowconfigure(i, weight=1)
+        root.grid_rowconfigure(0, weight=1)
+        for i in range(len(WORKERS)):
             root.grid_columnconfigure(i, weight=1)
         self.panes: dict[str, Pane] = {}
         for i, w in enumerate(WORKERS):
             pane = Pane(tk, root, w)
-            pane.frame.grid(row=i // 2, column=i % 2, sticky="nsew", padx=2, pady=2)
+            pane.frame.grid(row=0, column=i, sticky="nsew", padx=2, pady=2)
             self.panes[w] = pane
         root.protocol("WM_DELETE_WINDOW", self.close)
 
     def _load_geometry(self) -> str:
         try:
-            return json.loads(self.state_file.read_text(encoding="utf-8")).get("geometry") or "1100x700"
+            return json.loads(self.state_file.read_text(encoding="utf-8")).get("geometry") or "1500x600"
         except (OSError, ValueError):
-            return "1100x700"
+            return "1500x600"
 
     def close(self) -> None:
         try:
