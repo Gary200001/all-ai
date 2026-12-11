@@ -10,4 +10,4 @@ def test_shortcut_script_targets_pythonw_on_the_real_desktop():
     for needle in ("[Environment]::GetFolderPath('Desktop')", "pythonw.exe", "-m all_ai.view", "WScript.Shell",
                    "SupportsShouldProcess", "IconLocation"):
         assert needle in s, needle
-    assert "Gary" not in s
+    assert "C:\\Users\\" not in s and "$HOME" in s  # no hard-coded user folder
