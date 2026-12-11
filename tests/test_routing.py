@@ -113,3 +113,26 @@ def test_load_routing_skips_phases(tmp_path):
     p = tmp_path / "routing.yaml"
     p.write_text(_CODE_IMPL + "phases:\n  plan: {tier: heavy}\n", encoding="utf-8")
     assert set(real_load_routing(p)) == {"code_impl"}
+
+
+@pytest.fixture
+def _phases(monkeypatch):
+    monkeypatch.setattr(routing, "load_phases", lambda: DEFAULT_PHASES)
+
+
+def test_phase_plan_maps_to_heavy(_phases):
+    assert routing.tier_for_phase("plan", None) == "heavy"
+
+
+def test_no_phase_keeps_tier(_phases):
+    assert routing.tier_for_phase(None, None) is None
+    assert routing.tier_for_phase(None, "light") == "light"
+
+
+def test_explicit_tier_beats_phase(_phases):
+    assert routing.tier_for_phase("plan", "light") == "light"
+
+
+def test_unknown_phase_is_an_error(_phases):
+    with pytest.raises(RoutingError, match="planning.*chore, execute, plan"):
+        routing.tier_for_phase("planning", None)

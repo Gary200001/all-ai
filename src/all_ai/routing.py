@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .config import load_models, load_routing
+from .config import load_models, load_phases, load_routing
 
 
 class RoutingError(Exception):
@@ -32,6 +32,16 @@ class TaskRoute:
 def _model_for(worker: str, tier: str, models: dict) -> str | None:
     tiers = models.get(worker, {})
     return tiers.get(tier) or tiers.get("standard") or tiers.get("light")
+
+
+def tier_for_phase(phase: str | None, tier: str | None) -> str | None:
+    """An explicit tier wins; otherwise the phase's tier from routing.yaml's phases table; None if neither."""
+    if tier or phase is None:
+        return tier
+    phases = load_phases()
+    if phase not in phases:
+        raise RoutingError(f"未知的階段 {phase}，可用：{', '.join(sorted(phases))}")
+    return phases[phase]["tier"]
 
 
 def resolve(worker, task_type, tier, model):

@@ -310,3 +310,34 @@ async def test_ask_ollama_writes_a_live_log(stub, monkeypatch, tmp_path):
     assert len(logs) == 1
     text = logs[0].read_text(encoding="utf-8")
     assert "本地回答" in text and "done" in text
+
+
+async def test_ask_claude_phase_plan_uses_heavy_model(stub, wd):
+    from all_ai.config import load_models
+
+    await server.ask_claude("t", str(wd), phase="plan", allow_write=False)
+    assert stub.last.model == load_models()["claude"]["heavy"]
+    assert stub.meta["phase"] == "plan"
+
+
+async def test_phase_overrides_task_type_tier(stub, wd):
+    from all_ai.config import load_models
+
+    await server.ask_claude("t", str(wd), task_type="code_impl", phase="chore")
+    assert stub.last.model == load_models()["claude"]["light"]
+
+
+async def test_ask_with_unknown_phase_fails_cleanly(stub, wd):
+    r = await server.ask_codex("t", str(wd), phase="planning")
+    assert r["status"] == "failed" and "planning" in r["error"]
+    assert stub.last is None
+
+
+async def test_list_workers_includes_phases(stub, monkeypatch):
+    monkeypatch.setattr(server, "_check_worker", _fake_check)
+    assert "plan" in (await server.list_workers())["phases"]
+
+
+async def test_callee_still_refused_with_phase(stub, wd, monkeypatch):
+    monkeypatch.setenv("ALL_AI_CALLEE", "1")
+    assert (await server.ask_gemini("t", str(wd), phase="plan"))["status"] == "refused"
