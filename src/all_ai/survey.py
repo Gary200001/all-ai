@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ from pathlib import Path
 import yaml
 
 from . import ollama
-from .config import LOG_DIR, PROJECT_DIR, RESERVED_KEYS, load_models
+from .config import DEFAULT_PHASES, LOG_DIR, PROJECT_DIR, RESERVED_KEYS, load_models, load_phases
 
 NAME = "routing.proposed.yaml"
 REQUIRED_ENTRY = {"worker", "tier", "paid"}
@@ -23,6 +24,7 @@ VALID_WORKERS = {"claude", "codex", "gemini", "ollama"}
 VALID_TIERS = {"light", "standard", "heavy"}
 # A survey may retune who does what, never the "paid" flag: that stays a hand edit, so a paid model can't be smuggled in.
 CHANGEABLE_ATTRS = {"worker", "model", "tier", "reason"}
+PHASE_ATTRS = {"tier", "reason"}
 
 
 class SurveyError(Exception):
@@ -81,6 +83,12 @@ def validate_proposal(path: Path) -> dict:
     for c in changes:
         if not isinstance(c, dict) or not REQUIRED_CHANGE <= set(c):
             raise SurveyError(f"change 缺欄位，需要 {sorted(REQUIRED_CHANGE)}：{c}")
+        if c["task_type"] == "phases":
+            phase, _, attr = str(c["field"]).partition(".")
+            known = data.get("phases") or DEFAULT_PHASES
+            if phase not in known or attr not in PHASE_ATTRS:
+                raise SurveyError(f"{c['id']}: phases 的 field 必須是 {sorted(known)} 之一加上 {sorted(PHASE_ATTRS)} 之一，收到 {c['field']!r}")
+            continue
         side, _, attr = str(c["field"]).partition(".")
         if side not in ("primary", "backup") or attr not in CHANGEABLE_ATTRS:
             hint = "paid 欄位不能由調查變更，只能手動修改；" if attr == "paid" else ""
@@ -141,7 +149,7 @@ def collect_local_facts(log_dir: Path = LOG_DIR, probe: bool = True) -> dict:
     return facts
 
 
-def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "") -> str:
+def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "", phases: dict | None = None) -> str:
     month = month or datetime.now().strftime("%Y-%m")
     return f"""你是本機 AI 呼叫站的每月模型調查員。今天要做 {month} 的調查。
 
@@ -149,6 +157,10 @@ def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "
 1. 用 WebSearch/WebFetch 查 Anthropic、OpenAI、Google、Ollama 模型庫目前的模型。每個模型回答三件事：擅長什麼、
    是否包含在使用者的訂閱或免費額度內（paid: true/false）、與現行設定相比是否更適合哪種任務類型。
    只能建議，絕對不要下載模型或安裝任何東西。可建議使用者下載的 Ollama 新模型，只寫在報告裡。
+1b. 查 Anthropic、OpenAI、Google 官網對「規劃／確認目標」與「執行」各推薦什麼模型或設定
+   （例如 Claude Code 的 opusplan、Codex 的 plan_mode_reasoning_effort、Antigravity 的 Orchestrator），報告裡要附官網連結。
+   若建議改變階段表 phases（plan 規劃、execute 執行、chore 雜事各對應哪個 tier），在 changes 用
+   task_type: phases、field: "plan.tier" 或 "plan.reason" 這種寫法提出；proposed 檔裡的 phases 也要寫成建議後的樣子。
 2. 參考下面的本機事實（CLI 版本、Ollama 模型、過去 30 天各任務類型的使用統計：次數、失敗率、升級 heavy 比例、平均秒數）。
 3. 寫兩個檔案（都在目前資料夾底下）：
    - reports/model-survey-{month}.md：調查報告（中文），含每家模型整理、本機測試結果、建議理由。
@@ -160,6 +172,8 @@ def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "
 
 【現行分派表】
 {yaml.safe_dump(routing, allow_unicode=True, sort_keys=False)}
+【現行階段表 phases】
+{yaml.safe_dump(phases or DEFAULT_PHASES, allow_unicode=True, sort_keys=False)}
 【現行各家模型（tier 對照）】
 {yaml.safe_dump(models, allow_unicode=True, sort_keys=False)}
 【本機事實】
@@ -222,6 +236,8 @@ def apply_decisions(accepted_ids: list[str], project_dir: Path = PROJECT_DIR, pu
     for c in data["changes"]:
         if c["id"] in accepted_ids:
             try:
+                if c["task_type"] == "phases" and not routing.get("phases"):
+                    routing["phases"] = copy.deepcopy(DEFAULT_PHASES)
                 _set_path(routing[c["task_type"]], c["field"], c["new"])
             except (KeyError, TypeError) as e:
                 raise SurveyError(f"{c['id']}: 無法套用 {c['task_type']} 的 {c['field']}（{type(e).__name__}: {e}）") from e
@@ -264,7 +280,8 @@ def main(argv: list[str] | None = None, *, project_dir: Path = PROJECT_DIR, jm=N
         return 0
     try:
         routing = _load(project_dir / "config" / "routing.yaml")
-        prompt = build_survey_prompt(collect_local_facts(log_dir, probe), routing, load_models(), month)
+        prompt = build_survey_prompt(collect_local_facts(log_dir, probe), routing, load_models(), month,
+                                     phases=load_phases(project_dir / "config" / "routing.yaml"))
         jm = jm or JobManager(hard_timeout_s=1800)
         # Claude reads the open web (WebSearch/WebFetch) and writes files, so it never works inside the project: a web page
         # that talks it into editing routing.yaml would take effect at once. It gets an empty scratch folder; only the two

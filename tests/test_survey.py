@@ -299,3 +299,41 @@ def test_routing_with_bad_phase_tier_rejected():
     data["phases"] = {"plan": {"tier": "ultra"}}
     with pytest.raises(SurveyError, match="plan"):
         survey.validate_routing(data)
+
+
+# ---------------------------------------------------------------- phases in the survey
+from all_ai.config import DEFAULT_PHASES, load_phases
+
+
+def _phase_proposal(field="plan.tier", new="standard"):
+    d = proposal()
+    d["changes"] = [{"id": "p1", "task_type": "phases", "field": field, "old": "heavy", "new": new, "reason": "官網建議"}]
+    return d
+
+
+def test_build_prompt_mentions_phases_and_official_sites():
+    p = survey.build_survey_prompt({}, {}, {}, "2026-12", phases=DEFAULT_PHASES)
+    assert "phases" in p and "官網" in p and "plan.tier" in p and "execute" in p
+
+
+def test_phase_change_accepted_and_applied(tmp_repo):
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(), allow_unicode=True), "utf-8")
+    survey.apply_decisions(["p1"], tmp_repo, push=False)
+    phases = load_phases(tmp_repo / "config" / "routing.yaml")
+    assert phases["plan"]["tier"] == "standard" and phases["execute"] == DEFAULT_PHASES["execute"]
+
+
+def test_phase_change_with_bad_tier_rejected(tmp_repo):
+    path = tmp_repo / "config" / "routing.yaml"
+    before = path.read_text("utf-8")
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(new="ultra"), allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError, match="tier"):
+        survey.apply_decisions(["p1"], tmp_repo, push=False)
+    assert path.read_text("utf-8") == before
+
+
+@pytest.mark.parametrize("field", ["plan.worker", "plan", "plan.tier.deeper", "nosuch.tier"])
+def test_phase_change_on_unknown_field_rejected(tmp_repo, field):
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(field=field), allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError):
+        survey.apply_decisions(["p1"], tmp_repo, push=False)
