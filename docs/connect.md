@@ -164,7 +164,7 @@ G:\我的雲端硬碟\claude\AI串聯\scripts\all-ai-view.cmd
 - 格子標題：工作編號、狀態、用時。跑中黃、完成綠、失敗紅；跑中超過 5 分鐘沒新輸出會標「久未更新」。
 - 每格最多保留最近 2000 行。預設置頂；不要置頂加 `--no-top`；視窗大小位置會記在 `%LOCALAPPDATA%\ai-relay\view.json`。
 - 不想開儀表板也行：在 PowerShell 用 `Get-Content <log 檔> -Wait` 追單一個工作。
-- 也可以直接執行 `C:\Users\Gary\.venvs\all-ai\Scripts\python.exe -m all_ai.view`。
+- 也可以直接執行 `C:\Users\<使用者名稱>\.venvs\all-ai\Scripts\python.exe -m all_ai.view`。
 - 重新 `uv sync` 後會多一個 `all-ai-view.exe` 指令，但 all-ai 正在被 Claude Code 等使用時，uv 無法替換 all-ai.exe，要先關掉它們。
 
 限制：各家 CLI 在無人值守模式下輸出時機不同。Codex 會陸續印進度；Claude `-p` 和 `agy -p` 通常跑完才一次輸出，
