@@ -28,3 +28,13 @@ def test_skill_mentions_all_three_hosts_and_approval():
 
 def test_skill_allows_a_stronger_model_of_the_same_vendor():
     assert "不要挑目前這家自己" not in _text()
+
+
+def test_skill_explains_how_to_cancel():
+    t = _text()
+    assert "取消 plan-model" in t and "## 取消" in t
+
+
+def test_installer_has_uninstall_switch():
+    ps = (PROJECT_DIR / "scripts" / "install_skills.ps1").read_text(encoding="utf-8-sig")
+    assert "[switch]$Uninstall" in ps and "Remove-Item" in ps

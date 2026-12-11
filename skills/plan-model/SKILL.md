@@ -52,6 +52,16 @@ description: 使用者打 /plan-model（Claude Code、agy）或 $plan-model（Co
 - 摘要、整理、翻譯這類雜事：優先用 `ask_ollama`（本地、不花額度），或其他 `ask_*` 帶 `phase="chore"`。
 - 執行中發現計畫要大改：停下來，回到規劃階段重新問使用者同意。
 
+## 取消
+
+使用者說「取消 plan-model」、「不用規劃了」、「停止規劃」或類似的話（三家都一樣，Codex 不用加 `$`）時：
+
+1. 立刻停止這份 skill 的流程，不再派工，也不修改任何檔案。已經派出去還沒做完的 all-ai 工作，用 `cancel` 取消。
+2. Claude Code、Codex：離開計畫模式，回到平常的模式。agy：不用動模型設定。
+3. 回一句「已取消 plan-model，之後照一般方式回答」，然後照使用者接下來的話正常回答。
+
+要永久移除（三家都不再有 plan-model）：執行 all-ai 專案的 `scripts\install_skills.ps1 -Uninstall`。
+
 ## 3. 回報
 
 做完時用幾句話說明：做了什麼、怎麼驗證的、哪些部分交給了 all-ai 的哪一家。
