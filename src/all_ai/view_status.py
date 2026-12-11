@@ -13,7 +13,7 @@ from tkinter import ttk
 from typing import Callable
 
 from . import status_checks
-from .status_checks import CHECKS, CheckResult, run_check, summarize
+from .status_checks import CHECKS, CheckResult, summarize
 from .theme import STATE_COLOR_KEY, STATE_STYLE, fonts
 
 ACTION_LABEL = {"start_ollama": "啟動 Ollama", "goto_routing": "前往分派表", "open_pending": "打開資料夾"}
@@ -68,8 +68,9 @@ class Row:
 
 class StatusTab:
     def __init__(self, parent, root, colors: dict, on_goto_routing: Callable[[], None],
-                 runner: Callable[[str], CheckResult] = run_check) -> None:
-        self.root, self.colors, self.on_goto_routing, self.runner = root, colors, on_goto_routing, runner
+                 runner: Callable[[str], CheckResult] | None = None) -> None:
+        self.root, self.colors, self.on_goto_routing = root, colors, on_goto_routing
+        self.runner = runner or (lambda key: status_checks.run_check(key))
         self.running = False
         self.results: dict[str, CheckResult] = {}
         self.queue: queue.Queue = queue.Queue()
@@ -125,6 +126,7 @@ class StatusTab:
         self.progress.grid(row=2, column=0, columnspan=3, sticky="we")
         self.edge.configure(bg=self.colors["idle"])
         self._set_summary("checking")
+        status_checks.preload()
         for key, _ in CHECKS:
             self.pool.submit(lambda k=key: self.queue.put(self._safe_run(k)))
         self.root.after(50, self._drain)

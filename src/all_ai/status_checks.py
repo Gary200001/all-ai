@@ -56,6 +56,16 @@ def ollama_app(home: Path) -> Path:
     return Path(home) / "AppData" / "Local" / "Programs" / "Ollama" / "ollama app.exe"
 
 
+def preload() -> None:
+    """Import, on the calling (main) thread, the modules several checks share. Checks run in parallel threads, and
+    two threads importing the mcp package at the same moment deadlock on Python's module locks."""
+    for name in ("all_ai.ollama", "all_ai.server", "mcp", "mcp.client.stdio"):
+        try:
+            __import__(name)
+        except BaseException:  # noqa: BLE001 - a broken environment is reported by the checks themselves
+            pass
+
+
 # ------------------------------------------------------------------ outside world (monkeypatched in tests)
 def _handshake(exe: Path) -> list[str]:
     """Start all-ai the way an AI does (stdio), initialize, and list its tools."""

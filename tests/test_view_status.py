@@ -101,3 +101,12 @@ def test_a_runner_that_raises_still_finishes(tk_root):
     tab = _tab(tk_root, runner)
     _pump(tk_root, tab)
     assert all(r.state == "error" for r in tab.rows.values())
+
+
+def test_preload_runs_in_main_thread_before_checks(tk_root, monkeypatch):
+    from all_ai import status_checks
+    order = []
+    monkeypatch.setattr(status_checks, "preload", lambda: order.append(("preload", threading.current_thread().name)))
+    tab = _tab(tk_root, lambda k: order.append(("run", k)) or _result(k))
+    _pump(tk_root, tab)
+    assert order[0] == ("preload", threading.main_thread().name)

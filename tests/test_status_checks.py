@@ -193,3 +193,22 @@ def test_summarize_counts():
     assert summarize(rs) == ("error", "2 項需要處理，其餘 1 項正常")
     assert summarize([CheckResult("a", "A", "ok", "")]) == ("ok", "全部正常")
     assert summarize([CheckResult("a", "A", "ok", ""), CheckResult("c", "C", "warn", "")]) == ("warn", "1 項需要處理，其餘 1 項正常")
+
+
+def test_preload_imports_the_modules_checks_share():
+    import sys
+    sc.preload()
+    for m in ("all_ai.server", "all_ai.ollama", "mcp.client.stdio"):
+        assert m in sys.modules
+
+
+def test_preload_never_raises(monkeypatch):
+    import builtins
+    real = builtins.__import__
+
+    def broken(name, *a, **k):
+        if name.startswith("mcp") or name.endswith("server"):
+            raise ImportError("broken env")
+        return real(name, *a, **k)
+    monkeypatch.setattr(builtins, "__import__", broken)
+    sc.preload()

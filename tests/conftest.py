@@ -28,3 +28,12 @@ def tk_root():
     root.withdraw()
     yield root
     root.destroy()
+
+
+@pytest.fixture(autouse=True)
+def _status_checks_never_touch_the_real_machine(monkeypatch):
+    """Building a Dashboard starts the 狀態 tab's checks; in tests they must not start CLIs or all-ai."""
+    from all_ai import status_checks
+
+    monkeypatch.setattr(status_checks, "run_check",
+                        lambda key, home=None: status_checks.CheckResult(key, status_checks.TITLES[key], "ok", "test"))
