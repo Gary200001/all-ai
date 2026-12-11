@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from .config import RESERVED_KEYS
 from .survey import SurveyError, commit_and_push, validate_routing
 
 HEADER = "# task_type -> primary/backup (user-approved; changed only via apply_survey)\n"
@@ -36,9 +37,14 @@ def with_edit(routing: dict, task: str, side: str, models: dict, **fields) -> di
     return new
 
 
+def task_items(routing: dict) -> list[tuple[str, dict]]:
+    """The task-type rows of a routing table: reserved keys (changes, phases) are not tasks."""
+    return [(k, v) for k, v in routing.items() if k not in RESERVED_KEYS]
+
+
 def describe_changes(old: dict, new: dict) -> list[str]:
     lines = []
-    for task, v in new.items():
+    for task, v in task_items(new):
         for side in ("primary", "backup"):
             a, b = (old.get(task) or {}).get(side) or {}, v.get(side) or {}
             diffs = [f"{k} {a.get(k)} → {b.get(k)}" for k in ("worker", "tier", "reason") if a.get(k) != b.get(k)]

@@ -8,6 +8,12 @@ import yaml
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = PROJECT_DIR / "config"
+RESERVED_KEYS = frozenset({"changes", "phases"})  # routing.yaml keys that are not task types
+DEFAULT_PHASES: dict[str, dict] = {
+    "plan": {"tier": "heavy", "reason": "確認目標與計畫"},
+    "execute": {"tier": "standard", "reason": "照已同意的計畫執行"},
+    "chore": {"tier": "light", "reason": "摘要、整理等雜事"},
+}
 LOG_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))) / "ai-relay" / "logs"
 
 
@@ -39,5 +45,14 @@ def load_routing(path: Path | None = None):
     return {
         name: TaskRoute(primary=_entry(v["primary"]), backup=_entry(v["backup"]))
         for name, v in raw.items()
-        if name != "changes"
+        if name not in RESERVED_KEYS
     }
+
+
+def load_phases(path: Path | None = None) -> dict[str, dict]:
+    """Phase -> tier table (the `phases` key of routing.yaml); the defaults when the key is missing."""
+    import copy
+
+    raw = _load_yaml(path or CONFIG_DIR / "routing.yaml")
+    phases = raw.get("phases")
+    return phases if isinstance(phases, dict) and phases else copy.deepcopy(DEFAULT_PHASES)

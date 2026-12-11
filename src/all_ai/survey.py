@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from . import ollama
-from .config import LOG_DIR, PROJECT_DIR, load_models
+from .config import LOG_DIR, PROJECT_DIR, RESERVED_KEYS, load_models
 
 NAME = "routing.proposed.yaml"
 REQUIRED_ENTRY = {"worker", "tier", "paid"}
@@ -43,9 +43,20 @@ def _load(path: Path) -> dict:
         return yaml.safe_load(f) or {}
 
 
+def validate_phases(phases: dict) -> None:
+    if not isinstance(phases, dict):
+        raise SurveyError("phases 必須是 階段 -> {tier, reason} 的對照表")
+    for name, v in phases.items():
+        if not isinstance(v, dict) or v.get("tier") not in VALID_TIERS:
+            got = v.get("tier") if isinstance(v, dict) else v
+            raise SurveyError(f"phases.{name}: tier 必須是 {sorted(VALID_TIERS)} 其中之一，收到 {got!r}")
+
+
 def validate_routing(data: dict) -> None:
+    if "phases" in data:
+        validate_phases(data["phases"])
     for name, v in data.items():
-        if name == "changes":
+        if name in RESERVED_KEYS:
             continue
         if not isinstance(v, dict) or not {"primary", "backup"} <= set(v):
             raise SurveyError(f"{name}: 需要 primary 和 backup")

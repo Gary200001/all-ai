@@ -88,3 +88,28 @@ def test_explicit_tier_beats_route_tier_when_route_has_no_model(monkeypatch):
     monkeypatch.setattr(routing, "load_routing", lambda path=None: table)
     assert resolve("claude", "code_impl", "heavy", None) == ("claude", "opus")
     assert resolve("claude", "code_impl", None, None) == ("claude", "sonnet")
+
+
+# ---------------------------------------------------------------- phases
+from all_ai.config import DEFAULT_PHASES, load_phases, load_routing as real_load_routing
+
+_CODE_IMPL = ("code_impl:\n  primary: {worker: claude, tier: standard, paid: false}\n"
+              "  backup: {worker: codex, tier: standard, paid: false}\n")
+
+
+def test_load_phases_reads_routing_yaml(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text("phases:\n  plan: {tier: heavy, reason: x}\n", encoding="utf-8")
+    assert load_phases(p)["plan"]["tier"] == "heavy"
+
+
+def test_load_phases_defaults_when_missing(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text(_CODE_IMPL, encoding="utf-8")
+    assert load_phases(p) == DEFAULT_PHASES
+
+
+def test_load_routing_skips_phases(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text(_CODE_IMPL + "phases:\n  plan: {tier: heavy}\n", encoding="utf-8")
+    assert set(real_load_routing(p)) == {"code_impl"}

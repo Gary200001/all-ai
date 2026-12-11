@@ -286,3 +286,16 @@ def test_local_facts_survive_any_ollama_error(tmp_path, monkeypatch):
     monkeypatch.setattr(survey, "_versions", lambda: {})
     facts = survey.collect_local_facts(log_dir=tmp_path, probe=True)
     assert "模型清單" in facts["ollama_models"]
+
+
+def test_routing_with_phases_is_valid():
+    data = proposal()
+    data["phases"] = {"plan": {"tier": "heavy"}}
+    survey.validate_routing(data)
+
+
+def test_routing_with_bad_phase_tier_rejected():
+    data = proposal()
+    data["phases"] = {"plan": {"tier": "ultra"}}
+    with pytest.raises(SurveyError, match="plan"):
+        survey.validate_routing(data)
