@@ -19,6 +19,16 @@ from .theme import STATE_COLOR_KEY, STATE_STYLE, fonts
 ACTION_LABEL = {"start_ollama": "啟動 Ollama", "goto_routing": "前往分派表", "open_pending": "打開資料夾"}
 
 
+def _work(runner: Callable[[str], CheckResult], key: str, out: queue.Queue) -> None:
+    """Runs on a worker thread. Holds only the runner, the key and the queue - never the tab - so no Tk object is
+    ever released on this thread (Tcl aborts the process if that happens)."""
+    try:
+        r = runner(key)
+    except Exception as e:  # noqa: BLE001 - run_check never raises, but a substitute runner might
+        r = CheckResult(key, dict(CHECKS)[key], "error", f"檢查時出錯：{e}")
+    out.put(r)
+
+
 class Row:
     def __init__(self, parent, key: str, title: str, colors: dict, f: dict, on_action) -> None:
         self.key, self.title, self.colors, self.on_action = key, title, colors, on_action
@@ -108,12 +118,6 @@ class StatusTab:
     def summary_text(self) -> str:
         return self.summary.cget("text")
 
-    def _safe_run(self, key: str) -> CheckResult:
-        try:
-            return self.runner(key)
-        except Exception as e:  # noqa: BLE001 - run_check never raises, but a substitute runner might
-            return CheckResult(key, dict(CHECKS)[key], "error", f"檢查時出錯：{e}")
-
     def recheck(self) -> None:
         if self.running:
             return
@@ -128,12 +132,12 @@ class StatusTab:
         self._set_summary("checking")
         status_checks.preload()
         for key, _ in CHECKS:
-            self.pool.submit(lambda k=key: self.queue.put(self._safe_run(k)))
+            self.pool.submit(_work, self.runner, key, self.queue)
         self.root.after(50, self._drain)
 
     def _recheck_one(self, key: str) -> None:
         self.rows[key].show(CheckResult(key, dict(CHECKS)[key], "checking", "檢查中…"))
-        self.pool.submit(lambda: self.queue.put(self._safe_run(key)))
+        self.pool.submit(_work, self.runner, key, self.queue)
         self.root.after(50, self._drain)
 
     def _drain(self) -> None:

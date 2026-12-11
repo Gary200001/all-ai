@@ -110,3 +110,11 @@ def test_preload_runs_in_main_thread_before_checks(tk_root, monkeypatch):
     tab = _tab(tk_root, lambda k: order.append(("run", k)) or _result(k))
     _pump(tk_root, tab)
     assert order[0] == ("preload", threading.main_thread().name)
+
+
+def test_worker_threads_never_hold_the_tab():
+    """If a worker thread drops the last reference to the tab, Tcl objects die on the wrong thread and Tk aborts."""
+    import inspect
+    from all_ai import view_status
+    src = inspect.getsource(view_status.StatusTab.recheck) + inspect.getsource(view_status.StatusTab._recheck_one)
+    assert "self.pool.submit(_work," in src and "lambda" not in src.split("self.pool.submit")[1].split(")")[0]
