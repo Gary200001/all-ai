@@ -136,3 +136,23 @@ def test_explicit_tier_beats_phase(_phases):
 def test_unknown_phase_is_an_error(_phases):
     with pytest.raises(RoutingError, match="planning.*chore, execute, plan"):
         routing.tier_for_phase("planning", None)
+
+
+def test_empty_phase_string_means_no_phase(_phases):
+    assert routing.tier_for_phase("", None) is None
+
+
+def test_partial_phases_table_keeps_defaults_for_missing_phases(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text("phases:\n  plan: {tier: standard, reason: x}\n", encoding="utf-8")
+    ph = load_phases(p)
+    assert ph["plan"]["tier"] == "standard" and ph["execute"] == DEFAULT_PHASES["execute"]
+
+
+@pytest.mark.parametrize("bad", ["plan: {reason: x}", "plan: {tier: heavvy}", "plan: heavy"])
+def test_hand_broken_phase_is_a_routing_error(tmp_path, monkeypatch, bad):
+    p = tmp_path / "routing.yaml"
+    p.write_text("phases:\n  " + bad + "\n", encoding="utf-8")
+    monkeypatch.setattr(routing, "load_phases", lambda: load_phases(p))
+    with pytest.raises(RoutingError, match="plan"):
+        routing.tier_for_phase("plan", None)

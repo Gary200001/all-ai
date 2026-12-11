@@ -229,3 +229,11 @@ async def test_gemini_plan_pointer_instead_of_an_answer_is_a_failure_not_a_done(
            '(file:///C:/Users/someone/.gemini/antigravity-cli/brain/6c0d68ed/implementation_plan.md)。請確認是否同意？"}')
     r = await make(logs).submit(call("echo:" + out, worker="gemini", wd=wd), {})
     assert r.status == "failed" and "計畫" in r.error and "重試" in r.error and r.answer == ""
+
+
+async def test_phase_is_written_to_the_call_log(logs, wd):
+    import json
+
+    await make(logs).submit(call("echo_n:3", wd=wd), {"phase": "plan", "tier": "heavy"})
+    rec = json.loads((logs / "calls.jsonl").read_text("utf-8").splitlines()[-1])
+    assert rec["extra"]["phase"] == "plan"

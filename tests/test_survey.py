@@ -337,3 +337,20 @@ def test_phase_change_on_unknown_field_rejected(tmp_repo, field):
     (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(field=field), allow_unicode=True), "utf-8")
     with pytest.raises(SurveyError):
         survey.apply_decisions(["p1"], tmp_repo, push=False)
+
+
+def test_planned_heavy_calls_are_not_counted_as_escalations(tmp_path):
+    now = datetime.now().isoformat()
+    write_log(tmp_path, [
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "heavy", "seconds": 1, "extra": {"phase": "plan"}},
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "heavy", "seconds": 1, "extra": {}},
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "standard", "seconds": 1},
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "standard", "seconds": 1, "extra": {"phase": "execute"}},
+    ])
+    u = survey.collect_local_facts(log_dir=tmp_path, probe=False)["usage"]["code_impl"]
+    assert u["count"] == 4 and u["heavy_rate"] == round(1 / 3, 3) and u["plan_count"] == 1
+
+
+def test_survey_prompt_does_not_repeat_phases_inside_the_routing_dump():
+    p = survey.build_survey_prompt({}, {"code_impl": {}, "phases": DEFAULT_PHASES}, {}, "2026-12", phases=DEFAULT_PHASES)
+    assert p.count("execute:") == 1

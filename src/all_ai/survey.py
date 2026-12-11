@@ -115,12 +115,16 @@ def usage_stats(log_dir: Path, now: datetime | None = None, days: int = 30) -> d
     out = {}
     for t, rs in rows.items():
         n = len(rs)
+        # A planning call is heavy on purpose (phase=plan), not an escalation after a failure: keep it out of heavy_rate.
+        unplanned = [r for r in rs if (r.get("extra") or {}).get("phase") != "plan"]
         out[t] = {
             "count": n,
             "fail_rate": round(sum(r["status"] != "done" for r in rs) / n, 3),
-            "heavy_rate": round(sum(r.get("tier") == "heavy" for r in rs) / n, 3),
+            "heavy_rate": round(sum(r.get("tier") == "heavy" for r in unplanned) / len(unplanned), 3) if unplanned else 0.0,
             "mean_seconds": round(sum(r.get("seconds", 0) for r in rs) / n, 2),
         }
+        if len(unplanned) < n:
+            out[t]["plan_count"] = n - len(unplanned)
     return out
 
 
@@ -161,7 +165,7 @@ def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "
    （例如 Claude Code 的 opusplan、Codex 的 plan_mode_reasoning_effort、Antigravity 的 Orchestrator），報告裡要附官網連結。
    若建議改變階段表 phases（plan 規劃、execute 執行、chore 雜事各對應哪個 tier），在 changes 用
    task_type: phases、field: "plan.tier" 或 "plan.reason" 這種寫法提出；proposed 檔裡的 phases 也要寫成建議後的樣子。
-2. 參考下面的本機事實（CLI 版本、Ollama 模型、過去 30 天各任務類型的使用統計：次數、失敗率、升級 heavy 比例、平均秒數）。
+2. 參考下面的本機事實（CLI 版本、Ollama 模型、過去 30 天各任務類型的使用統計：次數、失敗率、升級 heavy 比例（不含 phase=plan 的規劃呼叫，那些另計在 plan_count）、平均秒數）。
 3. 寫兩個檔案（都在目前資料夾底下）：
    - reports/model-survey-{month}.md：調查報告（中文），含每家模型整理、本機測試結果、建議理由。
    - config/routing.proposed.yaml：建議的新分派表，格式與下面【現行分派表】完全相同
@@ -171,7 +175,7 @@ def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "
 4. 你在一個空的暫存資料夾裡工作，專案本身不在這裡；只寫上面兩個檔案，不要寫其他檔案。分派表裡的 paid 欄位不要改。
 
 【現行分派表】
-{yaml.safe_dump(routing, allow_unicode=True, sort_keys=False)}
+{yaml.safe_dump({k: v for k, v in routing.items() if k not in RESERVED_KEYS}, allow_unicode=True, sort_keys=False)}
 【現行階段表 phases】
 {yaml.safe_dump(phases or DEFAULT_PHASES, allow_unicode=True, sort_keys=False)}
 【現行各家模型（tier 對照）】

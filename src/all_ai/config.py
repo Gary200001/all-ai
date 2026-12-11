@@ -50,9 +50,12 @@ def load_routing(path: Path | None = None):
 
 
 def load_phases(path: Path | None = None) -> dict[str, dict]:
-    """Phase -> tier table (the `phases` key of routing.yaml); the defaults when the key is missing."""
+    """Phase -> tier table: the `phases` key of routing.yaml laid over the defaults."""
     import copy
 
     raw = _load_yaml(path or CONFIG_DIR / "routing.yaml")
+    merged = copy.deepcopy(DEFAULT_PHASES)
     phases = raw.get("phases")
-    return phases if isinstance(phases, dict) and phases else copy.deepcopy(DEFAULT_PHASES)
+    if isinstance(phases, dict):
+        merged.update(phases)  # phases written in the file win; the ones it leaves out keep their defaults
+    return merged

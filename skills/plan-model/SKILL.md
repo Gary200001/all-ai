@@ -32,7 +32,7 @@ description: 使用者打 /plan-model（Claude Code、agy）或 $plan-model（Co
 **all-ai 做法**（目前這家換不了強模型時）：
 把「整理目標、列出做法與風險、寫計畫草稿」交給 all-ai，呼叫 `ask_claude`、`ask_codex` 或 `ask_gemini` 其中一個，
 帶 `phase="plan"`、`allow_write=False`，`workdir` 指到只放相關檔案的資料夾（不要指到整個專案）。
-挑哪一家照 `list_workers` 的 routing 表，不要挑目前這家自己。
+挑哪一家照 `list_workers` 的 routing 表；同一家的強模型也可以（例如在 Claude Code 裡用 `ask_claude` 帶 `phase="plan"`）。
 
 規劃的進行方式：
 

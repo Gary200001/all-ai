@@ -24,3 +24,7 @@ def test_skill_mentions_all_three_hosts_and_approval():
     t = _text()
     for s in ("Claude Code", "Codex", "agy", 'phase="plan"', 'phase="execute"', "list_workers", "同意", "/plan-model", "$plan-model"):
         assert s in t, s
+
+
+def test_skill_allows_a_stronger_model_of_the_same_vendor():
+    assert "不要挑目前這家自己" not in _text()

@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from .config import load_models, load_phases, load_routing
 
 
+_TIERS = frozenset({"light", "standard", "heavy"})
+
+
 class RoutingError(Exception):
     pass
 
@@ -36,12 +39,16 @@ def _model_for(worker: str, tier: str, models: dict) -> str | None:
 
 def tier_for_phase(phase: str | None, tier: str | None) -> str | None:
     """An explicit tier wins; otherwise the phase's tier from routing.yaml's phases table; None if neither."""
-    if tier or phase is None:
+    if tier or not phase:
         return tier
     phases = load_phases()
     if phase not in phases:
         raise RoutingError(f"未知的階段 {phase}，可用：{', '.join(sorted(phases))}")
-    return phases[phase]["tier"]
+    entry = phases[phase]
+    t = entry.get("tier") if isinstance(entry, dict) else None
+    if t not in _TIERS:
+        raise RoutingError(f"routing.yaml 的 phases.{phase} 設定有誤：tier 必須是 {', '.join(sorted(_TIERS))} 其中之一，收到 {t!r}")
+    return t
 
 
 def resolve(worker, task_type, tier, model):
