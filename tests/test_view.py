@@ -181,3 +181,68 @@ def test_dashboard_debates_tab_lists_a_debate(tmp_path):
 
 
 from all_ai.view_debates import format_debate as view_debates_format  # noqa: E402
+
+
+# ---------------------------------------------------------------- restyle (status tab first, optional topmost)
+def test_fit_geometry_keeps_onscreen_and_resets_offscreen():
+    assert view.fit_geometry("800x600+100+100", 1920, 1080) == "800x600+100+100"
+    assert view.fit_geometry("800x600+3000+100", 1920, 1080) == view.DEFAULT_GEOMETRY
+    assert view.fit_geometry("800x600+-900+100", 1920, 1080) == view.DEFAULT_GEOMETRY
+    assert view.fit_geometry("garbage", 1920, 1080) == view.DEFAULT_GEOMETRY
+    assert view.fit_geometry("800x600", 1920, 1080) == "800x600"
+
+
+def _dash(tk_root, tmp_path, **kw):
+    proj = _project(tmp_path / "proj")
+    return view.Dashboard(tk_root, tmp_path / "live", state_file=tmp_path / "v.json", project_dir=proj,
+                          log_dir=tmp_path / "logs", **kw)
+
+
+def test_dashboard_defaults_to_status_tab_and_not_topmost(tk_root, tmp_path):
+    d = _dash(tk_root, tmp_path)
+    assert d.notebook.index(d.notebook.select()) == 0
+    assert d.notebook.tab(0, "text").strip() == "狀態"
+    assert not tk_root.attributes("-topmost") and not d.pin.get()
+
+
+def test_top_flag_sets_topmost_and_pin_toggles_it(tk_root, tmp_path):
+    d = _dash(tk_root, tmp_path, topmost=True)
+    assert tk_root.attributes("-topmost") and d.pin.get()
+    d.pin.set(False)
+    d.toggle_pin()
+    assert not tk_root.attributes("-topmost")
+
+
+def test_start_tab_option(tk_root, tmp_path):
+    d = _dash(tk_root, tmp_path, start_tab="routing")
+    assert d.notebook.tab(d.notebook.select(), "text").strip() == "分派表"
+
+
+def test_routing_tab_shows_unsaved_marker_after_edit(tk_root, tmp_path):
+    d = _dash(tk_root, tmp_path)
+    tab = d.routing_tab
+    assert not tab.unsaved_visible
+    tab.vars[("code_impl", "primary", "worker")].set("codex")
+    tk_root.update()
+    assert tab.unsaved_visible
+    tab.reload()
+    assert not tab.unsaved_visible
+
+
+def test_debate_and_call_lists_do_not_both_stay_selected(tk_root, tmp_path):
+    d = _dash(tk_root, tmp_path)
+    t = d.debates_tab
+    t.debate_list.insert("end", "a")
+    t.call_list.insert("end", "b")
+    t.debate_list.selection_set(0)
+    t._select(t.debate_list)
+    t.call_list.selection_set(0)
+    t._select(t.call_list)
+    assert t.debate_list.curselection() == () and t.call_list.curselection() == (0,)
+
+
+def test_main_parses_new_flags():
+    a = view.parse_args(["--top", "--tab", "live"])
+    assert a.top and a.tab == "live"
+    assert view.parse_args([]).tab == "status" and not view.parse_args([]).top
+    assert not view.parse_args(["--no-top"]).top

@@ -39,6 +39,8 @@ uv run pytest -q
 
 接到各個大腦（Claude Code、Codex、Gemini、Grok Bot）的設定方式見 [docs/connect.md](docs/connect.md)。
 
+連不到或想看各家 AI 在做什麼：打開桌面的 `all-ai` 捷徑（儀表板，預設停在「狀態」分頁）。
+
 三家共用的 `/plan-model`（Codex 是 `$plan-model`）：先用強模型確認目標與計畫，你同意後才用一般模型執行。安裝方式同見該文件。若專案放在雲端同步資料夾，請把虛擬環境放到別處，詳見該文件。
 
 ## 注意

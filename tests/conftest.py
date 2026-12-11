@@ -16,3 +16,24 @@ def _no_calls_in_real_log(tmp_path_factory, monkeypatch):
     from all_ai import logbook
     real, tmp = logbook.write, tmp_path_factory.mktemp("calllog")
     monkeypatch.setattr(logbook, "write", lambda rec, log_dir=None: real(rec, log_dir or tmp))
+
+
+@pytest.fixture
+def tk_root():
+    tk = pytest.importorskip("tkinter")
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:  # no display
+        pytest.skip(f"Tk unavailable: {e}")
+    root.withdraw()
+    yield root
+    root.destroy()
+
+
+@pytest.fixture(autouse=True)
+def _status_checks_never_touch_the_real_machine(monkeypatch):
+    """Building a Dashboard starts the 狀態 tab's checks; in tests they must not start CLIs or all-ai."""
+    from all_ai import status_checks
+
+    monkeypatch.setattr(status_checks, "run_check",
+                        lambda key, home=None: status_checks.CheckResult(key, status_checks.TITLES[key], "ok", "test"))

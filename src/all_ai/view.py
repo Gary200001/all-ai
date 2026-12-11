@@ -19,7 +19,10 @@ STALE_S = 300
 STATE_FILE = LIVE_DIR.parent / "view.json"
 _FOOTER = re.compile(r"=== 結束：(\w+)，用時 ([\d.]+) 秒 ===")
 _HEADER = re.compile(r"=== \w+ · 工作 (\w+) · ([\d\-: ]+?) ===")
-COLOR = {"running": "#b8860b", "done": "#2e7d32", "failed": "#c62828", "idle": "#6b6b6b"}
+PANE_STATE = {"running": "warn", "done": "ok", "failed": "error", "idle": "checking"}  # -> theme state colours
+DEFAULT_GEOMETRY = "1500x760+60+60"
+TABS = {"status": "狀態", "live": "即時", "routing": "分派表", "debates": "討論過程"}
+EMPTY_TEXT = "尚無執行紀錄。AI 透過 all-ai 派工時，這裡會即時顯示它的輸出。"
 STATUS_TEXT = {"done": "完成", "running": "跑中", "idle": "空閒"}
 
 
@@ -117,69 +120,121 @@ def trim_lines(text: str, keep: int) -> str:
     return text if len(lines) <= keep else "".join(lines[-keep:])
 
 
+def fit_geometry(geom: str, screen_w: int, screen_h: int) -> str:
+    """Keep a remembered window position only if the window would still be on screen (monitors change)."""
+    m = re.fullmatch(r"(\d+)x(\d+)(?:\+(-?\d+)\+(-?\d+))?", geom or "")
+    if not m:
+        return DEFAULT_GEOMETRY
+    w, h = int(m.group(1)), int(m.group(2))
+    if m.group(3) is None:
+        return geom
+    x, y = int(m.group(3)), int(m.group(4))
+    if x < 0 or y < 0 or x + 100 > screen_w or y + 50 > screen_h or w < 400 or h < 300:
+        return DEFAULT_GEOMETRY
+    return geom
+
+
 class Pane:
-    def __init__(self, tk, parent, worker: str) -> None:
+    def __init__(self, tk, parent, worker: str, colors: dict | None = None) -> None:
+        from .theme import PALETTE, fonts
+
+        c = self.colors = colors or PALETTE["light"]
+        f = fonts()
         self.worker = worker
-        self.frame = tk.Frame(parent, bd=1, relief="solid")
-        self.title = tk.Label(self.frame, text=f"{LABEL[worker]} · 空閒", anchor="w", fg="white", bg=COLOR["idle"],
-                              font=("Microsoft JhengHei UI", 10, "bold"), padx=6, pady=2)
-        self.title.pack(fill="x")
-        body = tk.Frame(self.frame)
+        self.frame = tk.Frame(parent, bg=c["surface"], highlightbackground=c["border"], highlightthickness=1)
+        head = tk.Frame(self.frame, bg=c["surface"])
+        head.pack(fill="x", padx=10, pady=(8, 6))
+        self.dot = tk.Label(head, text="●", font=f["ui"], bg=c["surface"], fg=c["idle"])
+        self.dot.pack(side="left")
+        self.title = tk.Label(head, text=f"{LABEL[worker]} · 空閒", anchor="w", font=f["title"], bg=c["surface"], fg=c["fg"])
+        self.title.pack(side="left", padx=(4, 0))
+        self.pill = tk.Label(head, text="空閒", font=f["ui_small"], padx=8, pady=1, bg=c["idle_bg"], fg=c["idle"])
+        self.pill.pack(side="right")
+        body = tk.Frame(self.frame, bg=c["log_bg"])
         body.pack(fill="both", expand=True)
-        self.text = tk.Text(body, wrap="word", state="disabled", bg="#1e1e1e", fg="#d4d4d4", insertbackground="#d4d4d4",
-                            font=("Consolas", 10), borderwidth=0)
-        bar = tk.Scrollbar(body, command=self.text.yview)
+        self.text = tk.Text(body, wrap="word", state="disabled", bg=c["log_bg"], fg=c["fg"], insertbackground=c["fg"],
+                            font=f["log"], borderwidth=0, padx=10, pady=8, spacing1=2, spacing3=2)
+        self.text.tag_configure("empty", foreground=c["fg_muted"])
+        from tkinter import ttk
+        bar = ttk.Scrollbar(body, command=self.text.yview)
         self.text.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
+        self._show_empty()
         self.tailer = Tailer()
         self.status = "idle"
         self.job = ""
+
+    def _show_empty(self) -> None:
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", EMPTY_TEXT, "empty")
+        self.text.configure(state="disabled")
+        self.empty = True
 
     def set_title(self, status: str, job: str, seconds: float, stale: bool) -> None:
         name = STATUS_TEXT.get(status, "失敗" if status == "failed" else status)
         if stale:
             name = "久未更新"
         extra = f" · 工作 {job}" if job else ""
-        sec = f" · {seconds:.1f} 秒" if status in ("done", "failed") and seconds else ""
-        self.title.configure(text=f"{LABEL[self.worker]} · {name}{extra}{sec}",
-                             bg=COLOR["failed"] if status == "failed" else COLOR.get(status, COLOR["idle"]))
+        sec = f" {seconds:.1f}s" if status in ("done", "failed") and seconds else ""
+        self.title.configure(text=f"{LABEL[self.worker]} · {name}{extra}")
+        k = "warn" if stale else PANE_STATE.get(status, "error" if status == "failed" else "checking")
+        k = "idle" if k == "checking" else k
+        self.dot.configure(fg=self.colors[k])
+        self.pill.configure(text=f"{name}{sec}", fg=self.colors[k], bg=self.colors[k + "_bg"])
 
 
 class Dashboard:
-    def __init__(self, root, directory=LIVE_DIR, topmost: bool = True, state_file=STATE_FILE,
-                 project_dir=None, log_dir=None) -> None:
+    def __init__(self, root, directory=LIVE_DIR, topmost: bool = False, state_file=STATE_FILE,
+                 project_dir=None, log_dir=None, start_tab: str = "status") -> None:
         import tkinter as tk
         from tkinter import ttk
+        from . import theme
         from .config import PROJECT_DIR
+        from .view_status import StatusTab
         from .view_tabs import DebatesTab, RoutingTab
         self.root, self.directory, self.state_file = root, Path(directory), Path(state_file)
+        self.colors = c = theme.apply(root)
         root.title("all-ai 儀表板")
-        root.attributes("-topmost", bool(topmost))
-        root.geometry(self._load_geometry())
+        root.geometry(fit_geometry(self._load_geometry(), root.winfo_screenwidth(), root.winfo_screenheight()))
+        top = ttk.Frame(root, padding=(16, 8, 16, 0))
+        top.pack(fill="x")
+        ttk.Label(top, text="all-ai", font=theme.fonts()["summary"]).pack(side="left")
+        self.pin = tk.BooleanVar(value=bool(topmost))
+        ttk.Checkbutton(top, text="釘選最上層", variable=self.pin, command=self.toggle_pin).pack(side="right")
+        self.toggle_pin()
         self.notebook = ttk.Notebook(root)
-        self.notebook.pack(fill="both", expand=True)
-        live = tk.Frame(self.notebook)
+        self.notebook.pack(fill="both", expand=True, padx=16, pady=(8, 12))
+        self.status_tab = StatusTab(self.notebook, root, c, on_goto_routing=lambda: self.notebook.select(self.routing_tab.frame))
+        self.notebook.add(self.status_tab.frame, text=f"  {TABS['status']}  ")
+        live = ttk.Frame(self.notebook, padding=(0, 8, 0, 0))
         live.grid_rowconfigure(0, weight=1)
         for i in range(len(WORKERS)):
-            live.grid_columnconfigure(i, weight=1)
-        self.notebook.add(live, text="  即時  ")
-        self.routing_tab = RoutingTab(self.notebook, project_dir or PROJECT_DIR)
-        self.notebook.add(self.routing_tab.frame, text="  分派表  ")
-        self.debates_tab = DebatesTab(self.notebook, log_dir)
-        self.notebook.add(self.debates_tab.frame, text="  討論過程  ")
+            live.grid_columnconfigure(i, weight=1, uniform="pane")
+        self.live = live
+        self.notebook.add(live, text=f"  {TABS['live']}  ")
+        self.routing_tab = RoutingTab(self.notebook, project_dir or PROJECT_DIR, colors=c)
+        self.notebook.add(self.routing_tab.frame, text=f"  {TABS['routing']}  ")
+        self.debates_tab = DebatesTab(self.notebook, log_dir, colors=c)
+        self.notebook.add(self.debates_tab.frame, text=f"  {TABS['debates']}  ")
         self.panes: dict[str, Pane] = {}
         for i, w in enumerate(WORKERS):
-            pane = Pane(tk, live, w)
-            pane.frame.grid(row=0, column=i, sticky="nsew", padx=2, pady=2)
+            pane = Pane(tk, live, w, c)
+            pane.frame.grid(row=0, column=i, sticky="nsew", padx=3, pady=3)
             self.panes[w] = pane
+        order = list(TABS)
+        self.notebook.select(order.index(start_tab) if start_tab in order else 0)
         root.protocol("WM_DELETE_WINDOW", self.close)
+
+    def toggle_pin(self) -> None:
+        self.root.attributes("-topmost", bool(self.pin.get()))
 
     def _load_geometry(self) -> str:
         try:
-            return json.loads(self.state_file.read_text(encoding="utf-8")).get("geometry") or "1500x600"
+            return json.loads(self.state_file.read_text(encoding="utf-8")).get("geometry") or DEFAULT_GEOMETRY
         except (OSError, ValueError):
-            return "1500x600"
+            return DEFAULT_GEOMETRY
 
     def close(self) -> None:
         if self.routing_tab.dirty():
@@ -191,6 +246,7 @@ class Dashboard:
             self.state_file.write_text(json.dumps({"geometry": self.root.geometry()}), encoding="utf-8")
         except OSError:
             pass
+        self.status_tab.close()
         self.root.destroy()
 
     def refresh(self) -> None:
@@ -199,10 +255,12 @@ class Dashboard:
             path = latest[w]
             try:
                 reset, new = pane.tailer.poll(path)
-                if reset:
+                if reset or (new and pane.empty):
                     pane.text.configure(state="normal")
                     pane.text.delete("1.0", "end")
                     pane.text.configure(state="disabled")
+                    pane.empty = False
+                if reset:
                     pane.status, pane.job, pane.seen = "running", "", ""
                 if new:
                     pane.seen = trim_lines(getattr(pane, "seen", "") + new, MAX_LINES)
@@ -224,6 +282,11 @@ class Dashboard:
                     pane.set_title(pane.status, pane.job, getattr(pane, "secs", 0.0), is_stale(path, pane.status))
             except Exception:  # one bad pane must never stop the others
                 continue
+        busy = any(p.status == "running" for p in self.panes.values())
+        try:
+            self.notebook.tab(self.live, text=f"  {TABS['live']}{' ●' if busy else ''}  ")
+        except Exception:
+            pass
 
     def tick(self) -> None:
         self.refresh()
@@ -236,14 +299,22 @@ class Dashboard:
         self.root.after(POLL_MS, self.tick)
 
 
-def main(argv=None) -> None:
-    ap = argparse.ArgumentParser(prog="all-ai-view", description="all-ai 即時儀表板：只看各家 AI 正在做什麼")
-    ap.add_argument("--no-top", action="store_true", help="不要置頂")
+def parse_args(argv=None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="all-ai-view", description="all-ai 儀表板：狀態檢查、各家 AI 即時輸出、分派表、討論過程")
+    ap.add_argument("--top", action="store_true", help="開啟時就釘選在最上層")
+    ap.add_argument("--no-top", action="store_true", help=argparse.SUPPRESS)  # old flag: not pinning is now the default
+    ap.add_argument("--tab", choices=list(TABS), default="status", help="開啟時停在哪個分頁（預設 status）")
     ap.add_argument("--dir", default=None, help="log 資料夾（預設 %%LOCALAPPDATA%%\\ai-relay\\live）")
-    args = ap.parse_args(argv)
+    return ap.parse_args(argv)
+
+
+def main(argv=None) -> None:
+    args = parse_args(argv)
+    from .theme import enable_dpi_awareness
+    enable_dpi_awareness()
     import tkinter as tk
     root = tk.Tk()
-    dash = Dashboard(root, args.dir or LIVE_DIR, topmost=not args.no_top)
+    dash = Dashboard(root, args.dir or LIVE_DIR, topmost=args.top, start_tab=args.tab)
     dash.tick()
     root.mainloop()
 

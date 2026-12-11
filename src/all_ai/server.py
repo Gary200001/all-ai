@@ -228,15 +228,31 @@ async def debate(topic: str, workdir: str, participants: list[str] | None = None
 
 
 # ------------------------------------------------------------ list_workers
-async def _run_status(argv: list[str]) -> tuple[int, str]:
+async def _run_status(argv: list[str], timeout: float = 20) -> tuple[int, str]:
     def run():
         import subprocess
 
         try:
-            p = subprocess.run(argv, capture_output=True, timeout=20, env=scrub_env(dict(os.environ)))
-        except (OSError, subprocess.TimeoutExpired) as e:
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                 env=scrub_env(dict(os.environ)),
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # no console flash from the dashboard
+        except OSError as e:
             return 1, str(e)
-        return p.returncode, (p.stdout + p.stderr).decode("utf-8", errors="replace")
+        try:
+            out, _ = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # npm's codex.CMD runs node as a grandchild that keeps the pipe open: kill the whole tree, not just cmd.exe
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                p.kill()
+            try:
+                p.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            return 1, f"{argv[0]} 在 {timeout:g} 秒內沒有回應"
+        return p.returncode, (out or b"").decode("utf-8", errors="replace")
 
     return await asyncio.to_thread(run)
 
