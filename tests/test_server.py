@@ -124,7 +124,7 @@ async def test_list_workers_shape(stub, monkeypatch):
     monkeypatch.setattr(server, "_check_worker", _fake_check)
     r = await server.list_workers()
     assert set(r["workers"]) == {"claude", "codex", "gemini", "ollama"}
-    assert "code_impl" in r["routing"] and len(r["rules"]) == 6 and "pending_survey" in r
+    assert "code_impl" in r["routing"] and len(r["rules"]) == 7 and "pending_survey" in r
 
 
 async def test_list_workers_marks_missing_cli(stub, monkeypatch):
