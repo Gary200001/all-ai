@@ -251,7 +251,7 @@ class JobManager:
             model=r.model, tier=m.get("tier"), task_type=m.get("task_type"),
             workdir=str(job.call.workdir), task=job.call.task, status=r.status,
             result_full=full, result_summary=full[:200], changes=r.changes, seconds=r.seconds,
-            extra={"job_id": job.id, "error": r.error},
+            extra={"job_id": job.id, "error": r.error, **({"phase": m["phase"]} if m.get("phase") else {})},
         )
         try:
             logbook.write(rec, self.log_dir)

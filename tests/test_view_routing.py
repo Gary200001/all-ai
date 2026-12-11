@@ -105,3 +105,23 @@ def test_save_never_pushes(proj):
     new = vr.with_edit(ROUTING, "code_impl", "primary", MODELS, worker="codex")
     res = vr.save(proj, new)  # the temp repo has no remote: a push attempt would surface as an error
     assert res["error"] is None
+
+
+PHASES = {"plan": {"tier": "heavy", "reason": "規劃"}, "execute": {"tier": "standard", "reason": "執行"}}
+
+
+def test_save_preserves_phases(proj):
+    path = proj / "config" / "routing.yaml"
+    data = {**ROUTING, "phases": PHASES}
+    path.write_text(vr.HEADER + yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    new = vr.with_edit(vr.load(path), "code_impl", "primary", MODELS, worker="codex")
+    vr.save(proj, new)
+    assert vr.load(path)["phases"] == PHASES
+
+
+def test_describe_changes_ignores_phases():
+    assert vr.describe_changes({"phases": PHASES}, {"phases": PHASES}) == []
+
+
+def test_task_rows_skip_reserved_keys():
+    assert [k for k, _ in vr.task_items({"a": {}, "phases": {}, "changes": []})] == ["a"]

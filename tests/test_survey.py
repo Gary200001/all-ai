@@ -286,3 +286,111 @@ def test_local_facts_survive_any_ollama_error(tmp_path, monkeypatch):
     monkeypatch.setattr(survey, "_versions", lambda: {})
     facts = survey.collect_local_facts(log_dir=tmp_path, probe=True)
     assert "模型清單" in facts["ollama_models"]
+
+
+def test_routing_with_phases_is_valid():
+    data = proposal()
+    data["phases"] = {"plan": {"tier": "heavy"}}
+    survey.validate_routing(data)
+
+
+def test_routing_with_bad_phase_tier_rejected():
+    data = proposal()
+    data["phases"] = {"plan": {"tier": "ultra"}}
+    with pytest.raises(SurveyError, match="plan"):
+        survey.validate_routing(data)
+
+
+# ---------------------------------------------------------------- phases in the survey
+from all_ai.config import DEFAULT_PHASES, load_phases
+
+
+def _phase_proposal(field="plan.tier", new="standard"):
+    d = proposal()
+    d["changes"] = [{"id": "p1", "task_type": "phases", "field": field, "old": "heavy", "new": new, "reason": "官網建議"}]
+    return d
+
+
+def test_build_prompt_mentions_phases_and_official_sites():
+    p = survey.build_survey_prompt({}, {}, {}, "2026-12", phases=DEFAULT_PHASES)
+    assert "phases" in p and "官網" in p and "plan.tier" in p and "execute" in p
+
+
+def test_phase_change_accepted_and_applied(tmp_repo):
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(), allow_unicode=True), "utf-8")
+    survey.apply_decisions(["p1"], tmp_repo, push=False)
+    phases = load_phases(tmp_repo / "config" / "routing.yaml")
+    assert phases["plan"]["tier"] == "standard" and phases["execute"] == DEFAULT_PHASES["execute"]
+
+
+def test_phase_change_with_bad_tier_rejected(tmp_repo):
+    path = tmp_repo / "config" / "routing.yaml"
+    before = path.read_text("utf-8")
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(new="ultra"), allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError, match="tier"):
+        survey.apply_decisions(["p1"], tmp_repo, push=False)
+    assert path.read_text("utf-8") == before
+
+
+@pytest.mark.parametrize("field", ["plan.worker", "plan", "plan.tier.deeper", "nosuch.tier"])
+def test_phase_change_on_unknown_field_rejected(tmp_repo, field):
+    (tmp_repo / "config" / "routing.proposed.yaml").write_text(yaml.safe_dump(_phase_proposal(field=field), allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError):
+        survey.apply_decisions(["p1"], tmp_repo, push=False)
+
+
+def test_planned_heavy_calls_are_not_counted_as_escalations(tmp_path):
+    now = datetime.now().isoformat()
+    write_log(tmp_path, [
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "heavy", "seconds": 1, "extra": {"phase": "plan"}},
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "heavy", "seconds": 1, "extra": {}},
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "standard", "seconds": 1},
+        {"ts": now, "task_type": "code_impl", "status": "done", "tier": "standard", "seconds": 1, "extra": {"phase": "execute"}},
+    ])
+    u = survey.collect_local_facts(log_dir=tmp_path, probe=False)["usage"]["code_impl"]
+    assert u["count"] == 4 and u["heavy_rate"] == round(1 / 3, 3) and u["plan_count"] == 1
+
+
+def test_survey_prompt_does_not_repeat_phases_inside_the_routing_dump():
+    p = survey.build_survey_prompt({}, {"code_impl": {}, "phases": DEFAULT_PHASES}, {}, "2026-12", phases=DEFAULT_PHASES)
+    assert p.count("execute:") == 1
+
+
+# ---------------------------------------------------------------- 待決定 folder
+def _run_main(tmp_repo, prop=None):
+    (tmp_repo / "config" / "routing.proposed.yaml").unlink()
+    return survey.main([], project_dir=tmp_repo, jm=FakeJM(tmp_repo, prop=prop), now=datetime(2026, 12, 1),
+                       push=False, log_dir=tmp_repo / "nologs", probe=False)
+
+
+def test_survey_writes_a_pending_note_for_the_user(tmp_repo):
+    assert _run_main(tmp_repo) == 0
+    note = (tmp_repo / "待決定" / "2026-12.md").read_text("utf-8")
+    assert "c1" in note and "code_impl" in note and "採用" in note
+
+
+def test_suggestions_appear_in_the_note_and_in_decisions(tmp_repo):
+    prop = proposal(suggestions=["新增階段 review：審查用 heavy（Anthropic 官網建議）"])
+    assert _run_main(tmp_repo, prop) == 0
+    assert "新增階段 review" in (tmp_repo / "待決定" / "2026-12.md").read_text("utf-8")
+    assert survey.decisions(tmp_repo)["suggestions"] == prop["suggestions"]
+
+
+def test_no_note_when_nothing_to_decide(tmp_repo):
+    assert _run_main(tmp_repo, proposal(changes=[])) == 0
+    assert not (tmp_repo / "待決定" / "2026-12.md").exists()
+
+
+def test_applying_the_survey_removes_the_pending_note(tmp_repo):
+    note = tmp_repo / "待決定" / "2026-12.md"
+    note.parent.mkdir()
+    note.write_text("x", "utf-8")
+    survey.apply_decisions(["c1"], tmp_repo, push=False)
+    assert not note.exists()
+
+
+def test_suggestions_must_be_a_list_of_text(tmp_path):
+    p = tmp_path / "p.yaml"
+    p.write_text(yaml.safe_dump(proposal(suggestions="not a list"), allow_unicode=True), "utf-8")
+    with pytest.raises(SurveyError, match="suggestions"):
+        survey.validate_proposal(p)

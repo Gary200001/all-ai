@@ -16,9 +16,9 @@ from mcp.server.mcpserver import MCPServer
 
 from . import debate as debate_mod
 from . import liveview, logbook, ollama, survey
-from .config import load_models, load_routing
+from .config import load_models, load_phases, load_routing
 from .jobs import JobManager
-from .routing import RoutingError, resolve
+from .routing import RoutingError, resolve, tier_for_phase
 from .safety import SafetyError, is_callee, scrub_env, validate_workdir
 from .workers import EXECUTABLE, WORKERS, WorkerCall
 
@@ -31,6 +31,7 @@ RULES = [
     "4. 只有任務明確屬於 heavy 類，或同一件事用較低等級失敗過，才升級到 heavy。升級由你決定，呼叫站不會自動重試升級。",
     "5. 要給被叫 AI 的長資料，先用 ask_ollama 摘要再傳，減少貴模型讀進去的量。",
     "6. 被叫 AI 只回最終結果，你不用讀它的中間過程；沒做完會回工作編號，用 get_result 查、cancel 取消。",
+    "7. 依階段挑等級時填 phase（plan 規劃、execute 執行、chore 雜事），對照 list_workers 的 phases 表；計畫要使用者同意後才進入 execute。",
 ]
 
 REFUSED = {"status": "refused", "error": "被叫的 AI 不能再呼叫其他 AI"}
@@ -69,52 +70,60 @@ def _images_in(wd: Path, images: list[str] | None) -> list[Path]:
     return out
 
 
-async def _dispatch(worker: str, task: str, workdir: str, task_type, tier, model, allow_write, images) -> dict:
+async def _dispatch(worker: str, task: str, workdir: str, task_type, tier, model, allow_write, images,
+                    phase: str | None = None) -> dict:
     if is_callee():
         return dict(REFUSED)
     try:
         wd = validate_workdir(workdir, allow_write)
+        tier = tier_for_phase(phase, tier)
         w, m = resolve(worker, task_type, tier, model)
         imgs = _images_in(wd, images)
     except (SafetyError, RoutingError) as e:
         return _fail(str(e))
     call = WorkerCall(worker, task, wd, m, allow_write, imgs)
-    meta = {"brain": os.environ.get("ALL_AI_BRAIN"), "task_type": task_type, "tier": tier or "standard"}
+    meta = {"brain": os.environ.get("ALL_AI_BRAIN"), "task_type": task_type, "tier": tier or "standard", "phase": phase}
     return (await get_job_manager().submit(call, meta)).to_dict()
 
 
 @mcp.tool()
 async def ask_claude(task: str, workdir: str, task_type: str | None = None, tier: str | None = None,
+                     phase: str | None = None,
                      model: str | None = None, allow_write: bool = True,
                      images: list[str] | None = None) -> dict:
     """交給 Claude 實作程式、改檔案、寫文件或做一般分析。成本：light(Haiku) 低、standard(Sonnet) 中、heavy(Opus) 高。
     適合：寫程式實作、除錯、學術寫作與潤色。先用 task_type 查 list_workers 的 routing 表；沒有對應類型再用 tier（預設 standard）。
     workdir 必須是已存在的資料夾（不可是磁碟根目錄、家目錄、系統資料夾），被叫的 Claude 只能在裡面讀寫，刪除與安裝指令一律被擋。
     allow_write=False 時只能讀（純諮詢）。最多等約 45 秒；沒做完回 job_id，之後用 get_result 查。
-    只有明確屬於 heavy 的工作，或較低等級失敗過，才升級 heavy。"""
-    return await _dispatch("claude", task, workdir, task_type, tier, model, allow_write, images)
+    只有明確屬於 heavy 的工作，或較低等級失敗過，才升級 heavy。
+    phase 可填 plan（規劃，用強模型）、execute（執行，一般模型）、chore（雜事，最便宜）；有給 tier 時以 tier 為準。"""
+    return await _dispatch("claude", task, workdir, task_type, tier, model, allow_write, images, phase)
 
 
 @mcp.tool()
 async def ask_codex(task: str, workdir: str, task_type: str | None = None, tier: str | None = None,
+                     phase: str | None = None,
                     model: str | None = None, allow_write: bool = True,
                     images: list[str] | None = None) -> dict:
     """交給 Codex 出想法、設計方案、看圖提意見或實作。成本依 tier：light 低、standard 中、heavy 高。
     適合：出點子、設計方案、示意圖批評。先用 task_type 查 list_workers 的 routing 表；沒有對應類型再用 tier（預設 standard）。
     純諮詢請設 allow_write=False（唯讀沙箱）。images 可附圖片路徑。workdir 規則同 ask_claude。
-    最多等約 45 秒；沒做完回 job_id，之後用 get_result 查。"""
-    return await _dispatch("codex", task, workdir, task_type, tier, model, allow_write, images)
+    最多等約 45 秒；沒做完回 job_id，之後用 get_result 查。
+    phase 可填 plan（規劃，用強模型）、execute（執行，一般模型）、chore（雜事，最便宜）；有給 tier 時以 tier 為準。"""
+    return await _dispatch("codex", task, workdir, task_type, tier, model, allow_write, images, phase)
 
 
 @mcp.tool()
 async def ask_gemini(task: str, workdir: str, task_type: str | None = None, tier: str | None = None,
+                     phase: str | None = None,
                      model: str | None = None, allow_write: bool = True,
                      images: list[str] | None = None) -> dict:
     """交給 Gemini 讀大量內容、長文件閱讀、查資料。走 Antigravity CLI（agy），用 Gemini 額度（與 Claude/Codex 額度分開）。成本依 tier：light(Hydrogen) 低、standard(Neon) 中、heavy(Carbon) 高。
     適合：大量文件閱讀與整理。先用 task_type 查 list_workers 的 routing 表；沒有對應類型再用 tier（預設 standard）。
     純諮詢請設 allow_write=False（plan 唯讀模式，可能先產生計畫而非直接答覆）。workdir 規則同 ask_claude。
-    最多等約 45 秒；沒做完回 job_id，之後用 get_result 查。"""
-    return await _dispatch("gemini", task, workdir, task_type, tier, model, allow_write, images)
+    最多等約 45 秒；沒做完回 job_id，之後用 get_result 查。
+    phase 可填 plan（規劃，用強模型）、execute（執行，一般模型）、chore（雜事，最便宜）；有給 tier 時以 tier 為準。"""
+    return await _dispatch("gemini", task, workdir, task_type, tier, model, allow_write, images, phase)
 
 
 @mcp.tool()
@@ -311,13 +320,15 @@ async def list_workers() -> dict:
     except ollama.OllamaError as e:  # OllamaDown included: whatever is wrong with Ollama must not break the whole listing
         workers["ollama"] = {"available": False, "reason": str(e), "models": models.get("ollama", {})}
     routing = {k: {"primary": asdict(v.primary), "backup": asdict(v.backup)} for k, v in load_routing().items()}
-    return {"workers": workers, "routing": routing, "rules": RULES, "pending_survey": _pending_survey()}
+    return {"workers": workers, "routing": routing, "phases": load_phases(), "rules": RULES,
+            "pending_survey": _pending_survey()}
 
 
 @mcp.tool()
 async def survey_decisions() -> dict:
     """列出每月模型調查產生的、等使用者決定的分派表變動（pending_survey 不是 null 時用）。
-    把每一項 choices 用「採用／維持原樣」選項呈現給使用者（能跳出選單的大腦就用選單），再用 apply_survey 套用使用者採用的項目。"""
+    把每一項 choices 用「採用／維持原樣」選項呈現給使用者（能跳出選單的大腦就用選單），再用 apply_survey 套用使用者採用的項目。
+    suggestions 是不能自動套用的建議（例如新增階段、新模型），逐項念給使用者聽並問要不要另外處理；它們不經過 apply_survey。"""
     if is_callee():
         return dict(REFUSED)
     try:

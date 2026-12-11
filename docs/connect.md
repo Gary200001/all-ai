@@ -169,3 +169,37 @@ G:\我的雲端硬碟\claude\AI串聯\scripts\all-ai-view.cmd
 
 限制：各家 CLI 在無人值守模式下輸出時機不同。Codex 會陸續印進度；Claude `-p` 和 `agy -p` 通常跑完才一次輸出，
 所以格子常常先空白一陣子，最後才出現內容。
+
+## /plan-model：先用強模型規劃，同意後才用一般模型執行
+
+一份共用的 skill（`skills/plan-model/SKILL.md`），三家用同一個名字呼叫：
+
+| | 呼叫方式 | 規劃時怎麼用到強模型 |
+| --- | --- | --- |
+| Claude Code | `/plan-model` | 進入計畫模式；模型設成 `opusplan` 時，計畫模式整段用 Opus，離開後用 Sonnet |
+| agy | `/plan-model` | `/model` 選 Orchestrator（選一次會保留），規劃模型想、執行模型做 |
+| Codex | `$plan-model`（Codex 的 skill 一律用 `$`） | 計畫模式加 `plan_mode_reasoning_effort = "high"`；換不了模型，計畫草稿另外透過 all-ai 找強模型 |
+
+安裝或更新（改完 `skills/` 底下的檔案後重跑一次）：
+
+```
+powershell -File scripts\install_skills.ps1
+```
+
+會複製到 `~/.claude/skills`、`~/.gemini/skills`、`~/.agents/skills`（Codex 的使用者層 skill 資料夾）。加 `-WhatIf` 只列不做。
+
+all-ai 這邊：`ask_claude`、`ask_codex`、`ask_gemini` 多一個 `phase` 參數（plan、execute、chore），
+對應 `config/routing.yaml` 裡的 `phases` 表（plan→heavy、execute→standard、chore→light）。有給 `tier` 時以 `tier` 為準。
+`phases` 表由每月調查依各家官網的建議提案修改，你同意才會寫入。
+
+**取消：** 對話中說「取消 plan-model」（或「不用規劃了」），三家都一樣，Codex 不用加 `$`。
+AI 會停下規劃、離開計畫模式、不改任何檔案。永久移除：`powershell -File scripts\install_skills.ps1 -Uninstall`；
+若也想還原模型設定，用 `~/.claude/settings.json.bak-plan-model-*`、`~/.codex/config.toml.bak-plan-model-*` 備份檔，agy 用 `/model` 選回原本的模型。
+
+## 每月模型調查的提醒
+
+- 每月 1 號 10:00，Windows 排程（`AllAI-MonthlySurvey`）跑調查。有要你決定的事時，專案裡會多一個 `待決定\<年-月>.md`，用白話列出：
+  分派表變動（採用／維持原樣）和不能自動套用的建議（例如新增階段、新模型）。全部決定完，檔案會自動刪掉。
+- 每月 1 號 11:00，Claude 桌面 App 的排程任務「【每月1號】all-ai 模型調查：問我要不要採用」會開一個對話：
+  沒有待決定事項就一句話結束；有的話逐項用選單問你，再幫你套用。需要電腦開著、Claude App 在執行中；錯過了會在下次開 App 時補跑。
+- 任何時候也可以在接了 all-ai 的對話裡說「處理模型調查」。

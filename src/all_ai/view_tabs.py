@@ -53,9 +53,7 @@ class RoutingTab:
         for c, h in enumerate(heads):
             tk.Label(self.grid_frame, text=h, font=(_FONT[0], 10, "bold")).grid(row=0, column=c, sticky="w", padx=4, pady=2)
         r = 1
-        for task, v in self.routing.items():
-            if task == "changes":
-                continue
+        for task, v in view_routing.task_items(self.routing):
             tk.Label(self.grid_frame, text=task, font=_FONT).grid(row=r, column=0, sticky="w", padx=4)
             for col, side, key, choices in ((1, "primary", "worker", view_routing.WORKER_CHOICES),
                                             (2, "primary", "tier", view_routing.TIER_CHOICES),

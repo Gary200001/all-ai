@@ -88,3 +88,71 @@ def test_explicit_tier_beats_route_tier_when_route_has_no_model(monkeypatch):
     monkeypatch.setattr(routing, "load_routing", lambda path=None: table)
     assert resolve("claude", "code_impl", "heavy", None) == ("claude", "opus")
     assert resolve("claude", "code_impl", None, None) == ("claude", "sonnet")
+
+
+# ---------------------------------------------------------------- phases
+from all_ai.config import DEFAULT_PHASES, load_phases, load_routing as real_load_routing
+
+_CODE_IMPL = ("code_impl:\n  primary: {worker: claude, tier: standard, paid: false}\n"
+              "  backup: {worker: codex, tier: standard, paid: false}\n")
+
+
+def test_load_phases_reads_routing_yaml(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text("phases:\n  plan: {tier: heavy, reason: x}\n", encoding="utf-8")
+    assert load_phases(p)["plan"]["tier"] == "heavy"
+
+
+def test_load_phases_defaults_when_missing(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text(_CODE_IMPL, encoding="utf-8")
+    assert load_phases(p) == DEFAULT_PHASES
+
+
+def test_load_routing_skips_phases(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text(_CODE_IMPL + "phases:\n  plan: {tier: heavy}\n", encoding="utf-8")
+    assert set(real_load_routing(p)) == {"code_impl"}
+
+
+@pytest.fixture
+def _phases(monkeypatch):
+    monkeypatch.setattr(routing, "load_phases", lambda: DEFAULT_PHASES)
+
+
+def test_phase_plan_maps_to_heavy(_phases):
+    assert routing.tier_for_phase("plan", None) == "heavy"
+
+
+def test_no_phase_keeps_tier(_phases):
+    assert routing.tier_for_phase(None, None) is None
+    assert routing.tier_for_phase(None, "light") == "light"
+
+
+def test_explicit_tier_beats_phase(_phases):
+    assert routing.tier_for_phase("plan", "light") == "light"
+
+
+def test_unknown_phase_is_an_error(_phases):
+    with pytest.raises(RoutingError, match="planning.*chore, execute, plan"):
+        routing.tier_for_phase("planning", None)
+
+
+def test_empty_phase_string_means_no_phase(_phases):
+    assert routing.tier_for_phase("", None) is None
+
+
+def test_partial_phases_table_keeps_defaults_for_missing_phases(tmp_path):
+    p = tmp_path / "routing.yaml"
+    p.write_text("phases:\n  plan: {tier: standard, reason: x}\n", encoding="utf-8")
+    ph = load_phases(p)
+    assert ph["plan"]["tier"] == "standard" and ph["execute"] == DEFAULT_PHASES["execute"]
+
+
+@pytest.mark.parametrize("bad", ["plan: {reason: x}", "plan: {tier: heavvy}", "plan: heavy"])
+def test_hand_broken_phase_is_a_routing_error(tmp_path, monkeypatch, bad):
+    p = tmp_path / "routing.yaml"
+    p.write_text("phases:\n  " + bad + "\n", encoding="utf-8")
+    monkeypatch.setattr(routing, "load_phases", lambda: load_phases(p))
+    with pytest.raises(RoutingError, match="plan"):
+        routing.tier_for_phase("plan", None)
