@@ -327,7 +327,8 @@ async def list_workers() -> dict:
 @mcp.tool()
 async def survey_decisions() -> dict:
     """列出每月模型調查產生的、等使用者決定的分派表變動（pending_survey 不是 null 時用）。
-    把每一項 choices 用「採用／維持原樣」選項呈現給使用者（能跳出選單的大腦就用選單），再用 apply_survey 套用使用者採用的項目。"""
+    把每一項 choices 用「採用／維持原樣」選項呈現給使用者（能跳出選單的大腦就用選單），再用 apply_survey 套用使用者採用的項目。
+    suggestions 是不能自動套用的建議（例如新增階段、新模型），逐項念給使用者聽並問要不要另外處理；它們不經過 apply_survey。"""
     if is_callee():
         return dict(REFUSED)
     try:

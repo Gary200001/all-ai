@@ -8,7 +8,7 @@ import yaml
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 CONFIG_DIR = PROJECT_DIR / "config"
-RESERVED_KEYS = frozenset({"changes", "phases"})  # routing.yaml keys that are not task types
+RESERVED_KEYS = frozenset({"changes", "phases", "suggestions"})  # routing.yaml keys that are not task types
 DEFAULT_PHASES: dict[str, dict] = {
     "plan": {"tier": "heavy", "reason": "確認目標與計畫"},
     "execute": {"tier": "standard", "reason": "照已同意的計畫執行"},

@@ -80,6 +80,9 @@ def validate_proposal(path: Path) -> dict:
     changes = data.get("changes")
     if not isinstance(changes, list):
         raise SurveyError("缺少 changes 清單")
+    sugg = data.get("suggestions", [])
+    if not isinstance(sugg, list) or not all(isinstance(x, str) for x in sugg):
+        raise SurveyError("suggestions 必須是文字清單")
     for c in changes:
         if not isinstance(c, dict) or not REQUIRED_CHANGE <= set(c):
             raise SurveyError(f"change 缺欄位，需要 {sorted(REQUIRED_CHANGE)}：{c}")
@@ -172,6 +175,8 @@ def build_survey_prompt(facts: dict, routing: dict, models: dict, month: str = "
      （每個任務類型有 primary 和 backup，欄位 worker, model, tier, reason, paid），再加一個 changes 清單，
      每項 {{id, task_type, field, old, new, reason}}；id 用 c1、c2...，field 用 "primary.model"、"backup.worker" 這種路徑。
      只列真的有差異的項目。任何 paid: true 的選項不得放在 primary，也不要建議需要付費方案的選項。
+3b. 發現不能用 changes 表達、需要使用者另外決定的事（例如值得新增一個階段、出現新模型但還不確定放哪個任務），
+   寫在 routing.proposed.yaml 的 suggestions 清單（一行一項，白話中文，附理由與官網來源）。
 4. 你在一個空的暫存資料夾裡工作，專案本身不在這裡；只寫上面兩個檔案，不要寫其他檔案。分派表裡的 paid 欄位不要改。
 
 【現行分派表】
@@ -208,12 +213,37 @@ def commit_and_push(repo: Path, paths: list[str], message: str, push: bool = Tru
 
 
 # --------------------------------------------------------------- decisions
+PENDING_DIR = "待決定"
+
+
+def write_pending_note(project_dir: Path, month: str, data: dict) -> Path | None:
+    """A plain-language note in <project>/待決定/ listing what the user has to decide; None if nothing is waiting."""
+    changes, sugg = data.get("changes") or [], data.get("suggestions") or []
+    if not changes and not sugg:
+        return None
+    lines = [f"# {month} 模型調查：等你決定", "",
+             "在任何接了 all-ai 的 AI 對話裡說「處理模型調查」，它會用 survey_decisions 逐項問你，再用 apply_survey 套用。",
+             f"詳細理由見 reports/model-survey-{month}.md。全部決定完，這個檔案會自動刪掉。", ""]
+    if changes:
+        lines += ["## 分派表變動（每項選「採用」或「維持原樣」）", ""]
+        lines += [f"- {c['id']}：{c['task_type']} 的 {c['field']} 從 {c['old']} 改成 {c['new']}（{c['reason']}）" for c in changes]
+        lines.append("")
+    if sugg:
+        lines += ["## 需要你決定、不能自動套用的建議（例如新增階段、新模型）", ""]
+        lines += [f"- {x}" for x in sugg]
+        lines.append("")
+    path = Path(project_dir) / PENDING_DIR / f"{month}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
 def decisions(project_dir: Path = PROJECT_DIR) -> dict:
     p = pending_survey(project_dir)
     if p is None:
-        return {"pending": False, "choices": []}
+        return {"pending": False, "choices": [], "suggestions": []}
     data = validate_proposal(p)
-    return {"pending": True, "choices": [
+    return {"pending": True, "suggestions": data.get("suggestions", []), "choices": [
         {"id": c["id"], "description": f"{c['task_type']}：{c['field']} 從 {c['old']} 改成 {c['new']}（{c['reason']}）",
          "options": ["採用", "維持原樣"]} for c in data["changes"]]}
 
@@ -253,6 +283,8 @@ def apply_decisions(accepted_ids: list[str], project_dir: Path = PROJECT_DIR, pu
     header = "# task_type -> primary/backup (user-approved; changed only via apply_survey)\n"
     routing_path.write_text(header + yaml.safe_dump(routing, allow_unicode=True, sort_keys=False), encoding="utf-8")
     proposal.unlink()
+    for note in (project_dir / PENDING_DIR).glob("*.md"):  # decided: nothing is waiting any more
+        note.unlink()
     err = commit_and_push(project_dir, ["config/routing.yaml", f"config/{NAME}"], f"chore: apply model survey {month}", push)
     return {"applied": applied, "skipped": skipped, "push_error": err,
             "summary": f"已採用 {len(applied)} 項，維持原樣 {len(skipped)} 項"}
@@ -305,6 +337,7 @@ def main(argv: list[str] | None = None, *, project_dir: Path = PROJECT_DIR, jm=N
             _proposed(project_dir).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(made_report, report)
             shutil.copy2(made_prop, _proposed(project_dir))
+            write_pending_note(project_dir, month, validate_proposal(_proposed(project_dir)))
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
         err = commit_and_push(project_dir, [f"reports/{report.name}", f"config/{NAME}"],
