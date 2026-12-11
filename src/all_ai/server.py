@@ -233,7 +233,8 @@ async def _run_status(argv: list[str]) -> tuple[int, str]:
         import subprocess
 
         try:
-            p = subprocess.run(argv, capture_output=True, timeout=20, env=scrub_env(dict(os.environ)))
+            p = subprocess.run(argv, capture_output=True, timeout=20, env=scrub_env(dict(os.environ)),
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # no console flash from the dashboard
         except (OSError, subprocess.TimeoutExpired) as e:
             return 1, str(e)
         return p.returncode, (p.stdout + p.stderr).decode("utf-8", errors="replace")
