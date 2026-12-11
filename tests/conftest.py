@@ -16,3 +16,15 @@ def _no_calls_in_real_log(tmp_path_factory, monkeypatch):
     from all_ai import logbook
     real, tmp = logbook.write, tmp_path_factory.mktemp("calllog")
     monkeypatch.setattr(logbook, "write", lambda rec, log_dir=None: real(rec, log_dir or tmp))
+
+
+@pytest.fixture
+def tk_root():
+    tk = pytest.importorskip("tkinter")
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:  # no display
+        pytest.skip(f"Tk unavailable: {e}")
+    root.withdraw()
+    yield root
+    root.destroy()
