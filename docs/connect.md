@@ -138,37 +138,32 @@ claude remote-control --name all-ai
 - 要遠端用 Codex 或 Gemini，請先遙控 Claude Code，再由它透過 all-ai 派工。
 - 電腦要保持 VPN 等登入狀態是另一回事，AI 不處理帳密。
 
-## 看 AI 即時在做什麼（all-ai-view）
+## 儀表板（all-ai-view）：狀態、即時輸出、分派表、討論過程
 
-每個工作的輸出都會邊跑邊寫進 `%LOCALAPPDATA%\ai-relay\live\<worker>_<工作編號>.log`（保留 24 小時，之後自動清掉；
-開頭有任務前 300 字，結尾有狀態與用時）。all-ai 不會彈出任何視窗。要看，開一個固定的儀表板：
+**開啟方式：** 桌面的 `all-ai` 捷徑（用 `powershell -File scripts\make_shortcut.ps1` 建立，不會多開黑色視窗）。
+也可以執行 `scripts\all-ai-view.cmd`，或 `%USERPROFILE%\.venvs\all-ai\Scripts\python.exe -m all_ai.view`。
+參數：`--top` 開啟時就釘選在最上層；`--tab live|routing|debates` 開啟時停在別的分頁（預設 `status`）。
 
-```
-G:\我的雲端硬碟\claude\AI串聯\scripts\all-ai-view.cmd
-```
+all-ai 本身不需要「先打開」：每個 AI 會自己在背景啟動一份。儀表板只是讓你看狀態，關掉它不影響任何 AI。
 
-這個 .cmd 用 pythonw 啟動，不會多開黑色視窗，可以建立桌面捷徑。
+四個分頁：
 
-- 一個視窗、橫排三格：Claude、Codex、Gemini，各顯示自己最新工作的輸出（Ollama 不顯示）。只讀，不能打字。
+- **狀態（預設）**：連不到時先看這裡。一列一項，燈號是 ● 正常、▲ 提醒、✕ 異常、◌ 檢查中，非正常的列會寫「怎麼修」。
+  檢查 all-ai 執行環境、all-ai 能不能真的啟動（模擬 AI 連一次）、Claude Code／Codex／Antigravity 的設定是否接上 all-ai、
+  三家的訂閱登入與 Gemini 剩餘額度、Ollama、每月調查是否有待決定的事。按「重新檢查」再跑一次。
+  按鈕只做安全的事：啟動 Ollama、複製登入指令、前往分派表、打開「待決定」資料夾；不會關掉或重開任何 AI，也不會改設定檔。
+- **即時**：橫排三格（Claude、Codex、Gemini），各顯示自己最新工作的輸出（Ollama 不顯示），只讀。有工作在跑時頁籤顯示「即時 ●」。
+  每個工作的輸出邊跑邊寫進 `%LOCALAPPDATA%\ai-relay\live\<worker>_<工作編號>.log`（保留 24 小時）。
+- **分派表**：每種任務一列，用下拉選單改「主要 AI」「備用 AI」和等級，理由可直接打字。改了沒存時右上顯示「● 尚未儲存」；
+  按「儲存」才寫入 `config/routing.yaml`（先檢查、留 `routing.yaml.bak`、本機 git 紀錄，**不推上 GitHub**）。
+  這個畫面是獨立程式，不是 MCP 工具，AI 不能叫它改分派表。
+- **討論過程**：讀 `calls.jsonl`（最近 14 天、最多 200 筆）。左上是 `debate` 清單，左下是一般呼叫，點一筆右邊顯示完整內容。只讀。
 
-儀表板有三個分頁：
+外觀：Windows 11 風格，跟著 Windows 的淺色／深色模式。若有安裝 `sv-ttk` 套件會用它畫 Win11 元件，沒有也能正常使用。
+預設不置頂，右上角「釘選最上層」可切換；視窗大小位置記在 `%LOCALAPPDATA%\ai-relay\view.json`（換螢幕跑出畫面外會自動重設）。
 
-- **即時**：上面說的三格。
-- **分派表**：每種任務一列，用下拉選單改「主要 AI」「備用 AI」和等級，理由可直接打字。按「儲存」才寫入
-  `config/routing.yaml`：先檢查（AI 名稱、等級要合法，不能設成付費），寫入前把舊檔留成 `routing.yaml.bak`，
-  寫入後在本機留一筆 git 紀錄（只含這個檔案，**不推上 GitHub**，要推自己推）。「還原」放棄未儲存的修改；
-  有未儲存的修改時關視窗會先問。這個畫面是獨立程式，不是 MCP 工具，AI 不能叫它改分派表。
-- **討論過程**：讀 `calls.jsonl`（最近 14 天、最多 200 筆）。左上是 `debate` 清單，點一筆，右邊依輪次顯示
-  每位參與者的完整原文，以及每輪整理的共識與爭議；左下是一般呼叫（誰叫誰、結果摘要）。只讀。
-- 只往下追加文字，不重畫，所以不閃；有新工作時該格清空重新開始。
-- 格子標題：工作編號、狀態、用時。跑中黃、完成綠、失敗紅；跑中超過 5 分鐘沒新輸出會標「久未更新」。
-- 每格最多保留最近 2000 行。預設置頂；不要置頂加 `--no-top`；視窗大小位置會記在 `%LOCALAPPDATA%\ai-relay\view.json`。
-- 不想開儀表板也行：在 PowerShell 用 `Get-Content <log 檔> -Wait` 追單一個工作。
-- 也可以直接執行 `C:\Users\<使用者名稱>\.venvs\all-ai\Scripts\python.exe -m all_ai.view`。
-- 重新 `uv sync` 後會多一個 `all-ai-view.exe` 指令，但 all-ai 正在被 Claude Code 等使用時，uv 無法替換 all-ai.exe，要先關掉它們。
-
-限制：各家 CLI 在無人值守模式下輸出時機不同。Codex 會陸續印進度；Claude `-p` 和 `agy -p` 通常跑完才一次輸出，
-所以格子常常先空白一陣子，最後才出現內容。
+限制：Claude `-p` 和 `agy -p` 通常跑完才一次輸出，所以「即時」的格子常常先空白一陣子。
+重新 `uv sync` 時，all-ai 正在被任何 AI 使用就無法替換 all-ai.exe，要先關掉它們。
 
 ## /plan-model：先用強模型規劃，同意後才用一般模型執行
 
