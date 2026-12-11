@@ -59,7 +59,8 @@ def ollama_app(home: Path) -> Path:
 def preload() -> None:
     """Import, on the calling (main) thread, the modules several checks share. Checks run in parallel threads, and
     two threads importing the mcp package at the same moment deadlock on Python's module locks."""
-    for name in ("all_ai.ollama", "all_ai.server", "mcp", "mcp.client.stdio"):
+    for name in ("all_ai.ollama", "all_ai.server", "mcp", "mcp.client.stdio", "anyio._backends._asyncio",
+                 "httpx", "httpcore"):
         try:
             __import__(name)
         except BaseException:  # noqa: BLE001 - a broken environment is reported by the checks themselves
@@ -118,7 +119,7 @@ def _handshake_check(home: Path) -> CheckResult:
     try:
         tools = _handshake(exe)
     except BaseException as e:  # noqa: BLE001 - a broken environment can fail in any way, including SystemExit
-        first = (str(e).strip().splitlines() or [type(e).__name__])[0]
+        first = "20 秒內沒有啟動完成" if isinstance(e, TimeoutError) else (str(e).strip().splitlines() or [type(e).__name__])[0]
         return _r("handshake", "error", f"啟動失敗：{first}",
                   "三家 AI 都會連不到。先關掉所有 AI 再按「重新檢查」；仍失敗就照 docs/connect.md 重建執行環境。")
     if "list_workers" not in tools:
@@ -143,12 +144,14 @@ def _read_command(key: str, home: Path) -> tuple[Path, dict | None]:
 
 def _config(key: str, home: Path) -> CheckResult:
     who = TITLES[key].replace(" 設定", "")
+    section = {"cfg_claude": "Claude Code", "cfg_codex": "Codex", "cfg_agy": "Antigravity"}[key]
     path, entry = _read_command(key, home)
     want = exe_path(home)
     if not path.exists():
-        return _r(key, "error", f"找不到設定檔 {path}", f"照 {CONNECT_DOC} 的「{who}」一節接上 all-ai。")
+        return _r(key, "error", f"找不到設定檔 {path}", f"照 {CONNECT_DOC} 的「{section}」一節接上 all-ai。")
     if not entry:
-        return _r(key, "error", f"{path} 裡沒有 all-ai", f"照 {CONNECT_DOC} 的「{who}」一節接上 all-ai，改完重開 {who}。")
+        return _r(key, "error", f"{path} 裡沒有 all-ai", f"照 {CONNECT_DOC} 的「{section}」一節接上 all-ai（Claude Code 要用 --scope user），改完重開 {who}。"
+                  if key == "cfg_claude" else f"照 {CONNECT_DOC} 的「{section}」一節接上 all-ai，改完重開 {who}。")
     cmd = str(entry.get("command", ""))
     if not Path(cmd).is_file():
         return _r(key, "error", f"{path} 的 all-ai 指到不存在的檔案：{cmd}",
@@ -163,7 +166,7 @@ def _login(key: str) -> CheckResult:
     try:
         st = _auth(name)
     except TimeoutError:
-        return _r(key, "warn", "沒有回應（10 秒內沒回）", "那個程式可能正在更新或卡住，稍後按「重新檢查」。")
+        return _r(key, "warn", "沒有回應", "那個程式可能正在更新或卡住，稍後按「重新檢查」。")
     if not st.get("available"):
         reason = st.get("reason") or "無法使用"
         if "用完" in reason:
@@ -178,7 +181,10 @@ def _login(key: str) -> CheckResult:
         return _r(key, "warn", f"{label}額度只剩 {low[0][1]}", "可到分派表把重度任務改派其他 AI。", "goto_routing")
     extra = f"（五小時額度剩 {quota['five_hour_remaining']}）" if "five_hour_remaining" in quota else ""
     note = st.get("reason")
-    return _r(key, "ok", f"已用訂閱登入{extra}" if not note else f"可以使用（{note}）")
+    if note:  # e.g. 「無法確認登入方式」: usable, but we could not see that it is the subscription
+        return _r(key, "warn", f"可以使用，但{note}", f"在終端機執行「{LOGIN_CMD[name]}」確認是用訂閱帳號登入。",
+                  f"copy:{LOGIN_CMD[name]}")
+    return _r(key, "ok", f"已用訂閱登入{extra}")
 
 
 def _ollama(home: Path) -> CheckResult:

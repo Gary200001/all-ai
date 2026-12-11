@@ -48,6 +48,23 @@ tool_timeout_sec = 900
 （注意：舊的 `gemini` CLI 0.72 已被 Google 停止支援，回報 "This client is no longer supported"。
 呼叫站的 Gemini worker 改走 Antigravity CLI（指令 `agy`）。Antigravity 本身的 MCP 設定用 `agy mcp add`。）
 
+## Antigravity（`~/.gemini/config/mcp_config.json`）
+
+用 `agy mcp add` 加入，或直接編輯這個檔：
+
+```json
+{
+  "mcpServers": {
+    "all-ai": {
+      "command": "C:\\Users\\<使用者名稱>\\.venvs\\all-ai\\Scripts\\all-ai.exe",
+      "env": { "ALL_AI_BRAIN": "gemini" }
+    }
+  }
+}
+```
+
+改完要重開 Antigravity。若 all-ai 被停用（`"disabled": true`），在 Antigravity 的 MCP 設定打開它。
+
 ## Grok Bot
 
 在 Grok Bot 的 MCP 設定新增一個伺服器：`type: "stdio"`，`command` 填上面的 all-ai.exe 路徑，

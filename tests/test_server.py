@@ -341,3 +341,17 @@ async def test_list_workers_includes_phases(stub, monkeypatch):
 async def test_callee_still_refused_with_phase(stub, wd, monkeypatch):
     monkeypatch.setenv("ALL_AI_CALLEE", "1")
     assert (await server.ask_gemini("t", str(wd), phase="plan"))["status"] == "refused"
+
+
+def test_run_status_kills_the_whole_tree_on_timeout(tmp_path):
+    """A .cmd shim (npm's codex.CMD) whose child hangs must not hold the caller past the timeout."""
+    import asyncio
+    import sys
+    import time
+    if sys.platform != "win32":
+        pytest.skip("Windows .cmd shim")
+    shim = tmp_path / "hang.cmd"
+    shim.write_text("@ping -n 30 127.0.0.1 >nul\r\n", encoding="ascii")
+    t = time.monotonic()
+    code, _ = asyncio.run(server._run_status([str(shim)], timeout=2))
+    assert code != 0 and time.monotonic() - t < 10

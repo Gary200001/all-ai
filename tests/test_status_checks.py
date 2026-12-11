@@ -212,3 +212,30 @@ def test_preload_never_raises(monkeypatch):
         return real(name, *a, **k)
     monkeypatch.setattr(builtins, "__import__", broken)
     sc.preload()
+
+
+# ---------------------------------------------------------------- review fixes
+def test_timeout_text_does_not_promise_ten_seconds(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "_auth", lambda name: (_ for _ in ()).throw(TimeoutError()))
+    assert "10 秒" not in run_check("login_codex", home=tmp_path).summary
+
+
+def test_handshake_timeout_is_plain_language(tmp_path, fake_exe, monkeypatch):
+    monkeypatch.setattr(sc, "_handshake", lambda exe: (_ for _ in ()).throw(TimeoutError()))
+    r = run_check("handshake", home=tmp_path)
+    assert r.state == "error" and "TimeoutError" not in r.summary and "20 秒" in r.summary
+
+
+def test_unknown_login_method_is_warn_not_ok(tmp_path, monkeypatch):
+    monkeypatch.setattr(sc, "_auth", lambda name: {"available": True, "reason": "無法確認登入方式"})
+    assert run_check("login_claude", home=tmp_path).state == "warn"
+
+
+def test_config_fix_text_names_sections_that_exist(tmp_path):
+    from all_ai.config import PROJECT_DIR
+    doc = (PROJECT_DIR / "docs" / "connect.md").read_text(encoding="utf-8")
+    headings = [line[3:] for line in doc.splitlines() if line.startswith("## ")]
+    for key in ("cfg_claude", "cfg_codex", "cfg_agy"):
+        fix = run_check(key, home=tmp_path).fix
+        section = fix.split("「")[1].split("」")[0]
+        assert any(h.startswith(section) for h in headings), (key, section)
